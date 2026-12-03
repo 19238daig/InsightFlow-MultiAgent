@@ -8,7 +8,9 @@ InsightFlow 基于 **React、FastAPI 和 Deep Agents**，支持对 CSV、Excel�
 
 > 仓库包含代码、配置模板、合成评测汇总和技能参考，不包含私人密钥、业务数据或运行账本。独立演示可通过脚本生成合成数据；交互式模型分析需要配置自己的模型服务。
 
-![数据分析工作台运行截图](docs/screenshots/workbench-chat.png)
+![InsightFlow MultiAgent 当前工作台，展示合成销售数据对话和 HTML 报告](docs/screenshots/workbench-chat.png)
+
+*当前工作台界面，使用合成销售数据演示报告生成与交付。*
 
 ## 阅读导航
 
