@@ -1,8 +1,10 @@
-# InsightFlow MultiAgent
+# InsightFlow · 多 Agent 数据分析工作台
 
 [![CI](https://github.com/19238daig/InsightFlow-MultiAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/19238daig/InsightFlow-MultiAgent/actions/workflows/ci.yml)
 
-InsightFlow MultiAgent 是一个基于 **React、FastAPI 和 Deep Agents** 的数据分析工作台。用户可以从网页或飞书提问，分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，并把结果生成为可追溯、可修订的 HTML 或 Excel 报告。
+InsightFlow 基于 **React、FastAPI 和 Deep Agents**，支持对 CSV、Excel、静态 HTML 和已授权的 PostgreSQL 数据进行自然语言问答。分析结果可生成可追溯、可修订的 HTML 或 Excel 报告。
+
+从网页工作台或**飞书智能体机器人**都可以发起分析。在飞书里，用户可以点击结果卡推荐的问题继续追问，也可以直接领取对应版本的报告附件。 [查看飞书机器人功能与接入方式](#飞书机器人)
 
 > 仓库包含代码、配置模板、合成评测汇总和技能参考，不包含私人密钥、业务数据或运行账本。独立演示可通过脚本生成合成数据；交互式模型分析需要配置自己的模型服务。
 
@@ -10,7 +12,7 @@ InsightFlow MultiAgent 是一个基于 **React、FastAPI 和 Deep Agents** 的�
 
 ## 阅读导航
 
-- [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书接入](#飞书机器人)
+- [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书智能体机器人](#飞书机器人)
 - [架构与任务流程](#架构与任务流程) · [PostgreSQL](#可选-postgresql) · [评测与可观测性](#评测与可观测性)
 - [故障排查](#故障排查) · [开发与测试](#开发与安全) · [独立演示与源码交付](#本地交付包)
 
@@ -20,7 +22,7 @@ InsightFlow MultiAgent 是一个基于 **React、FastAPI 和 Deep Agents** 的�
 - **文件与知识库**：上传 CSV / Excel / HTML，单文件上限 1 GiB；所有角色可读取明确授权的知识库内容。
 - **PostgreSQL**：可选的只读 SQL 分析，支持来源/表范围选择、结果快照、哈希校验及受限身份示例。
 - **报告**：HTML 内嵌交互 SVG；Excel 保留图表预览。报告结论引用已登记指标，默认不复制原始数据整表。
-- **飞书机器人**：在私聊或群内 @ 提问，在结果卡上继续追问。通过固定菜单按版本领取附件。报告根据已验证的内容提炼标题，附件名附版本号与扩展名。配置与本地模拟验收见[飞书接入指南](docs/feishu-connector.md)。
+- **飞书智能体机器人**：支持私聊和群内 @ 提问。结果卡显示执行进度或分析结论，并根据本次分析提供可点击的后续问题。通过固定菜单可领取相应版本的报告，附件按报告内容命名并附带版本号。 [飞书接入指南](docs/feishu-connector.md)
 - **连续修订**：修改文字、章节、图表、Top N 或口径时保留原版，另存修订版；报告附件跟随对应的助手回复。
 - **执行与观测**：生成的 Python 在受限 Docker 中执行；界面显示分派记录、任务状态、响应时间和服务商实际返回的 Token 用量，支持流式进度。
 - **多 Worker**：可选 PostgreSQL 租约模式，支持会话互斥、过期接管、fencing、执行目录隔离及跨接管持久预算；已完成双实例故障注入，共享文件系统部署条件见专项验收文档。
