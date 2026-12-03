@@ -90,7 +90,7 @@
       "data/skills/data-visualization",
       "data/skills/build-dashboard",
       "--dest",
-      "./vendor/skills/anthropic-data",
+      "E:/DS project/vendor/skills/anthropic-data",
       "--method",
       "download"
     ]

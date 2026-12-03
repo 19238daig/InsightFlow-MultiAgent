@@ -126,7 +126,7 @@ def create_mcp_server(settings: Settings | None = None, *, remote: bool = False)
         from src.schemas import TaskSpec
         task = TaskSpec(session_id=session_id, request=f'{aggregation} {column}', file_ids=[file_id])
         with store.lock:
-            store.create_task(task, kind='mcp_metric')
+            store.create_task(task, kind='mcp_metric', channel='mcp', task_type='metric')
             store.update_task(task.task_id, status='running', started_at=utcnow())
         try:
             analysis = DataService(store).analyze(task, file_id, 'aggregate', aggregations={column: [aggregation]})
@@ -134,7 +134,7 @@ def create_mcp_server(settings: Settings | None = None, *, remote: bool = False)
             store.update_task(task.task_id, status='failed', finished_at=utcnow(), error='MCP metric execution failed')
             raise
         store.update_task(task.task_id, status='succeeded', stage='completed', finished_at=utcnow(),
-                          result={'analysis_ids': [analysis.analysis_id],
+                          result={'analysis_ids': [analysis.analysis_id], 'execution_mode': 'mcp_metric',
                                   'final_response': f'{column} {aggregation} 完成。'})
         value = analysis.metrics.get(f'{column}_{aggregation}')
         return json.dumps({'metric_key': f'{column}_{aggregation}', 'value': value,
@@ -158,7 +158,7 @@ def create_mcp_server(settings: Settings | None = None, *, remote: bool = False)
         from src.schemas import MessageRequest
         task = Services(store).submit(session_id, MessageRequest(content=question,
             file_ids=list(file_ids or []), expected_outputs=list(expected_outputs or []),
-            idempotency_key=idempotency_key))
+            idempotency_key=idempotency_key), channel='mcp')
         return json.dumps({'task_id': task['task_id'], 'status': task['status'],
                            'poll_tool': 'get_analysis_task'}, ensure_ascii=False)
 
@@ -166,6 +166,9 @@ def create_mcp_server(settings: Settings | None = None, *, remote: bool = False)
     def get_analysis_task(task_id: str) -> str:
         """Read a queued analysis task; only the application Worker executes it."""
         task = store.get_task(task_id)
+        from src.platform_api import task_sources_visible
+        if not task_sources_visible(task):
+            raise StoreError('数据来源授权已撤销。', 403, 'source_not_granted')
         return json.dumps({'task_id': task_id, 'status': task['status'],
                            'result': task.get('result'), 'error': task.get('error')},
                           ensure_ascii=False, default=str)

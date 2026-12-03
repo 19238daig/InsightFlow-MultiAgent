@@ -6,8 +6,7 @@
       "fast_query_aliases": ["已交付订单数量", "已交付的订单数", "已交付订单"],
       "aliases": ["完成订单", "delivered orders"], "unit": "单", "grain": "订单",
       "definition": "order_status=delivered 的唯一 order_id 数；按购买时间筛选，结束日期不包含。",
-      "tables": ["olist.orders"], "null_policy": "不计空 order_id", "owner": "DS Studio / Olist 示例口径",
-      "sql": "SELECT COUNT(DISTINCT o.order_id) AS delivered_order_count FROM olist.orders o WHERE o.order_status='delivered'"
+      "tables": ["olist.orders"], "null_policy": "不计空 order_id", "owner": "DS Studio / Olist 示例口径"
     },
     {
       "id": "delivered_item_gmv", "version": "1.0.0", "name": "已交付商品成交额",
@@ -15,8 +14,7 @@
       "aliases": ["GMV", "商品销售额"], "unit": "BRL", "grain": "订单商品行",
       "definition": "已交付订单的 order_items.price 总和；不含运费、不以支付金额替代，不推断退款。",
       "tables": ["olist.orders", "olist.order_items"], "null_policy": "SUM 忽略空金额；空结果保留 null",
-      "owner": "DS Studio / Olist 示例口径",
-      "sql": "SELECT SUM(i.price) AS delivered_item_gmv FROM olist.orders o JOIN olist.order_items i ON i.order_id=o.order_id WHERE o.order_status='delivered'"
+      "owner": "DS Studio / Olist 示例口径"
     },
     {
       "id": "delivered_freight_total", "version": "1.0.0", "name": "已交付订单运费",
@@ -24,8 +22,7 @@
       "aliases": ["运费总额"], "unit": "BRL", "grain": "订单商品行",
       "definition": "已交付订单商品行 freight_value 总和；与商品成交额分开计算。",
       "tables": ["olist.orders", "olist.order_items"], "null_policy": "忽略空运费；空结果保留 null",
-      "owner": "DS Studio / Olist 示例口径",
-      "sql": "SELECT SUM(i.freight_value) AS delivered_freight_total FROM olist.orders o JOIN olist.order_items i ON i.order_id=o.order_id WHERE o.order_status='delivered'"
+      "owner": "DS Studio / Olist 示例口径"
     },
     {
       "id": "delivered_payment_total", "version": "1.0.0", "name": "已交付订单支付额",
@@ -33,8 +30,7 @@
       "aliases": ["支付金额"], "unit": "BRL", "grain": "支付记录",
       "definition": "已交付订单所有支付记录的 payment_value 总和；直接连接订单表，不与商品行连接，避免金额倍增。",
       "tables": ["olist.orders", "olist.order_payments"], "null_policy": "忽略空金额；空结果保留 null",
-      "owner": "DS Studio / Olist 示例口径",
-      "sql": "SELECT SUM(p.payment_value) AS delivered_payment_total FROM olist.orders o JOIN olist.order_payments p ON p.order_id=o.order_id WHERE o.order_status='delivered'"
+      "owner": "DS Studio / Olist 示例口径"
     },
     {
       "id": "delivered_customer_count", "version": "1.0.0", "name": "已交付订单独立客户数",
@@ -42,8 +38,7 @@
       "aliases": ["购买客户数"], "unit": "人", "grain": "customer_unique_id",
       "definition": "已交付订单关联 customers.customer_unique_id 去重计数，不能用 customer_id 代替。",
       "tables": ["olist.orders", "olist.customers"], "null_policy": "不计空客户标识",
-      "owner": "DS Studio / Olist 示例口径",
-      "sql": "SELECT COUNT(DISTINCT c.customer_unique_id) AS delivered_customer_count FROM olist.orders o JOIN olist.customers c ON c.customer_id=o.customer_id WHERE o.order_status='delivered'"
+      "owner": "DS Studio / Olist 示例口径"
     },
     {
       "id": "delivered_item_aov", "version": "1.0.0", "name": "已交付商品客单价",
@@ -51,8 +46,7 @@
       "aliases": ["AOV", "订单均额"], "unit": "BRL/单", "grain": "订单",
       "definition": "已交付商品成交额除以有商品行的唯一订单数；分母为零时返回 null；不含运费。",
       "tables": ["olist.orders", "olist.order_items"], "null_policy": "零分母返回 null",
-      "owner": "DS Studio / Olist 示例口径",
-      "sql": "SELECT SUM(i.price)/NULLIF(COUNT(DISTINCT o.order_id),0) AS delivered_item_aov FROM olist.orders o JOIN olist.order_items i ON i.order_id=o.order_id WHERE o.order_status='delivered'"
+      "owner": "DS Studio / Olist 示例口径"
     }
   ]
 }

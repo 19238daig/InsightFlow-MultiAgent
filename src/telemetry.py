@@ -17,7 +17,7 @@ def _date(value):
         return None
 
 
-def summarize_task(task: dict, events: list[dict], *, now=None, settings=None) -> dict:
+def summarize_task(task: dict, events: list[dict], *, now=None, settings=None, stream_times=None) -> dict:
     """Count provider totals once; cache/reasoning details are subsets, not extras."""
     terminal = task.get('status') in TERMINAL
     end = _date(task.get('finished_at'))
@@ -75,11 +75,13 @@ def summarize_task(task: dict, events: list[dict], *, now=None, settings=None) -
     missing = len(calls - reported)
     coverage = ('partial' if missing or failed_calls else 'recorded' if legacy else 'complete') if samples else 'unavailable'
     deterministic = (task.get('status') == 'succeeded' and not calls and not samples and
-        (task.get('result') or {}).get('execution_mode') in {'catalog_metric', 'verified_report'})
+        (task.get('result') or {}).get('execution_mode') in {'catalog_metric', 'verified_report', 'semantic_query', 'semantic_file', 'mcp_metric'})
     if deterministic:
         coverage = 'not_required'
     cost_usd = round(sum(cost_by_model.values()), 6)
+    milestones = {key: seconds(created, _date((stream_times or {}).get(key))) for key in ('first_progress','first_content')}
     return dict(elapsed_seconds=seconds(created, end), execution_seconds=seconds(started, end),
+                first_progress_seconds=milestones['first_progress'],first_content_seconds=milestones['first_content'],
                 cost_usd=0.0 if deterministic else cost_usd if cost_by_model else None,
                 cost_by_model={model: round(value, 6) for model, value in sorted(cost_by_model.items())} or None,
                 cost_status='no_model_calls' if deterministic else ('partial' if unpriced_models or missing or failed_calls else 'estimate') if cost_by_model else 'unpriced' if unpriced_models else 'unavailable',

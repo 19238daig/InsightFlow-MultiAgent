@@ -14,6 +14,19 @@ def test_truth_checks_reject_empty_wrong_and_failed_answers():
     assert score_scalar({**success,'final_response':''},[96478])
 
 
+def test_pairing_requires_snapshot_state_and_matching_model_budget():
+    from src.business_evals import pairing_key
+    report = dict(replay=dict(dataset_version='fixture-v1', oracle_sha256='fixture-truth', start_state='warm',
+                              workflow_tokens=2000, concurrency=1),
+                  models={'main':'a'}, suite_sha256='cases', cases=[{'id':'quick','semantic_sha256':'r1'}])
+    assert pairing_key(report) == pairing_key({**report, 'code_sha256':'changed'})
+    for key, value in [('dataset_version',''), ('start_state','unknown')]:
+        assert pairing_key({**report, 'replay':{**report['replay'],key:value}}) is None
+    for key, value in [('oracle_sha256','changed'),('workflow_tokens',10000),('concurrency',2)]:
+        assert pairing_key({**report, 'replay':{**report['replay'],key:value}}) != pairing_key(report)
+    assert pairing_key({**report, 'cases':[{'id':'quick','semantic_sha256':'r2'}]}) != pairing_key(report)
+
+
 def test_money_uses_display_tolerance_without_accepting_wrong_grain():
     task={'status':'succeeded','final_response':'商品客单价：137.75 BRL/单。'}
     assert not score_scalar(task,['137.749999'])

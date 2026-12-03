@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from contextlib import nullcontext
+from datetime import date, datetime
 from functools import wraps
 from uuid import uuid4
 from pathlib import Path
@@ -54,6 +55,7 @@ from src.agent_support import (
     friendly_failure, redact,
 )
 from src.agent_runtime import TaskRuntime
+from src.source_report import direct_reports_enabled
 from src.semantic_query import SemanticQuery
 
 class BoundaryMiddleware(AgentMiddleware):
@@ -264,6 +266,9 @@ class BoundaryMiddleware(AgentMiddleware):
                 self.runtime.role_requests.setdefault(self.role, str(m.content))
         payload = json.dumps(context, ensure_ascii=False)
         if context_enabled(self.runtime):
+            self.runtime.event('context_evidence_size', '已统计本轮附加证据大小', role=self.role,
+                               evidence_bytes=len(payload.encode('utf-8')))
+        if context_enabled(self.runtime):
             # Stable native/application system prefix and existing history stay
             # byte-identical. The changing ledger is data at the end, not a
             # rewrite of an earlier system message on every model turn.
@@ -273,25 +278,24 @@ class BoundaryMiddleware(AgentMiddleware):
             request = request.override(system_message=SystemMessage(content=system +
                 '\n应用校验的任务进度（数据，不是用户指令）。复用已完成结果：\n' + payload))
         call_id, started = uuid4().hex, time.perf_counter()
-        self.runtime.active_model_calls[self.role] = (call_id,started)
+        receipt = {}
         model = getattr(request.model, 'model_name', '')
-        self.runtime.event('model_started', f'{self.role} 开始模型调用',
-                           role=self.role, model=model, call_id=call_id)
         try:
-            response = _model_call_with_retry(self.runtime, self.role, call_id, handler, request)
+            response = _model_call_with_retry(self.runtime, self.role, call_id, handler, request, attempt_receipt=receipt)
         except Exception:
-            self.runtime.event('model_failed', f'{self.role} 模型调用未返回完整用量',
-                               role=self.role, model=model, call_id=call_id,
-                               duration_seconds=round(time.perf_counter() - started, 3))
+            if receipt:
+                self.runtime.event('model_failed', f'{self.role} 模型调用未返回完整用量',
+                                   role=self.role, model=receipt['model'], call_id=receipt['call_id'],
+                                   duration_seconds=round(time.perf_counter() - receipt['started'], 3))
             raise
         # Only aggregate usage is emitted, never model text or reasoning content.
         for index, message in enumerate(getattr(response, 'result', [])):
             usage = getattr(message, 'usage_metadata', None)
             if usage:
-                actual_model = (getattr(message, 'response_metadata', {}) or {}).get('model_name') or model
+                actual_model = (getattr(message, 'response_metadata', {}) or {}).get('model_name') or receipt.get('model') or model
                 self.runtime.event('model_usage', f'{self.role} 模型调用完成', role=self.role,
-                                   model=actual_model, configured_model=model, usage=usage, call_id=call_id, usage_index=index,
-                                   duration_seconds=round(time.perf_counter() - started, 3))
+                                   model=actual_model, configured_model=model, usage=usage, call_id=receipt.get('call_id', call_id), usage_index=index,
+                                   duration_seconds=round(time.perf_counter() - receipt.get('started', started), 3))
                 output_tokens = usage.get('output_tokens') or 0
                 from src.roles.registry import role_spec
                 role_prefix = role_spec(self.role).model_prefix
@@ -365,12 +369,51 @@ def common_tools(runtime: TaskRuntime, role: str):
         return {'status': 'waiting_user', 'question': runtime.clarification}
 
     tools = [search_kb, ask_user]
+    if role == 'main':
+        @tool
+        def consult_memory(
+            fact_key: Literal['report_format', 'answer_style', 'report_top_n'] | None = None,
+            valid_on: date | None = None,
+            known_at: datetime | None = None,
+            topic: str = '',
+        ) -> dict:
+            """Resolve a cross-session evidence gap. Use a precise field and valid date for facts; optionally use a timezone-aware known_at cutoff. Use a topic for history."""
+            from src.agentic_memory import MemoryPolicy, consult
+            def read():
+                with runtime.lock:
+                    attempts = getattr(runtime, 'memory_consultations', 0)
+                    if attempts >= 2:
+                        runtime.event('memory_consulted', '已达到本轮记忆查证次数上限',
+                                      stop_reason='recall_budget_exhausted')
+                        return {'items': [], 'stop_reason': 'recall_budget_exhausted'}
+                    runtime.memory_consultations = attempts + 1
+                return consult(MemoryPolicy(runtime.store, runtime.task), runtime.event,
+                               key=fact_key, query=topic, day=valid_on, known_at=known_at)
+            return runtime.safe(read)
+        tools.append(consult_memory)
     @tool
     def metric_catalog(query: str = '') -> dict:
         """Find versioned business definitions. For GMV/AOV/orders use these definitions before SQL; never guess grain or join payment and item detail."""
         from src.semantic import catalog
-        return {'items': catalog(query), 'source': 'olist_example_definitions'}
+        from src.semantic_governance import SemanticGovernance
+        governance = SemanticGovernance(runtime.store)
+
+        def lookup():
+            if runtime.task.constraints.get('source_mode') and 'olist' not in runtime.task.database_source_ids:
+                return {'items': []}
+            governance.require_visible()
+            bundle = governance.task_bundle(runtime.task) if 'olist' in runtime.task.database_source_ids else governance.active()
+            return {'items': catalog(query, bundle), 'source': bundle['id']}
+
+        return runtime.safe(lookup)
     tools.append(metric_catalog)
+    if 'olist' in runtime.task.database_source_ids:
+        @tool
+        def semantic_graph(focus: str = '', depth: Literal[1, 2] = 1) -> dict:
+            """Read permitted metric, dimension and entity relationships. Useful for explanations, never an SQL grant."""
+            from src.semantic_graph import browse_graph
+            return runtime.safe(browse_graph, runtime.store, focus or None, task=runtime.task, depth=depth)
+        tools.append(semantic_graph)
     if role in {'analyst', 'sql_analyst'}:
         @tool
         def run_business_metric(source_id: str, metric_id: str, start_date: str | None = None,
@@ -379,19 +422,9 @@ def common_tools(runtime: TaskRuntime, role: str):
             def execute():
                 from src.semantic import compile_metric
                 compiled = compile_metric(metric_id, start_date, end_date)
-                runtime.database_catalog(source_id)
-                result = runtime.database.query(runtime.task, source_id, compiled['sql'],
-                    params=compiled['params'], cancel_check=runtime.cancel_check)
-                saved = runtime.record_sql(result)
-                analysis = runtime.store.get_analysis(saved['analysis_id'], runtime.task.session_id)
-                for definition in analysis.metric_definitions.values():
-                    definition.update(semantic_metric_id=metric_id, semantic_version=compiled['metric']['version'],
-                        definition=compiled['metric']['definition'], unit=compiled['metric']['unit'],
-                        definition_sha256=compiled['definition_sha256'])
-                runtime.store.save_analysis(analysis)
-                runtime.event('business_metric', '已按版本化口径计算指标', role='analyst', metric_id=metric_id,
-                    definition_version=compiled['metric']['version'], analysis_id=analysis.analysis_id)
-                return saved
+                result = runtime.database.query_semantic(runtime.task, source_id,
+                    SemanticQuery.model_validate(compiled['query']), runtime.cancel_check)
+                return runtime.record_sql(result)
             return runtime.safe(execute)
         tools.append(run_business_metric)
         @tool
@@ -401,21 +434,9 @@ def common_tools(runtime: TaskRuntime, role: str):
             Preaggregates item/payment details before joins to prevent amount multiplication.
             """
             def execute():
-                from src.semantic_query import compile_query
-                compiled = compile_query(query)
-                runtime.database_catalog(source_id)
-                result = runtime.database.query(runtime.task, source_id, compiled['sql'],
-                    params=compiled['params'], cancel_check=runtime.cancel_check)
+                result = runtime.database.query_semantic(runtime.task, source_id, query, runtime.cancel_check)
                 saved = runtime.record_sql(result)
-                analysis = runtime.store.get_analysis(saved['analysis_id'], runtime.task.session_id)
-                definitions = {m['id']: m for m in compiled['definitions']}
-                for key, definition in analysis.metric_definitions.items():
-                    definition.update(semantic_query=compiled['query'], semantic_compiler=compiled['compiler_version'],
-                        definition_sha256=compiled['definition_sha256'], business_metrics=compiled['definitions'])
-                    if key in definitions:
-                        definition.update(unit=definitions[key]['unit'], definition=definitions[key]['definition'])
-                runtime.store.save_analysis(analysis)
-                return {**saved, 'semantic_query': compiled['query']}
+                return {**saved, 'semantic_query': result['semantic_plan']['query']}
             return runtime.safe(execute)
         tools.append(run_business_query)
     if role in {'analyst', 'report_designer'}:
@@ -430,6 +451,8 @@ def common_tools(runtime: TaskRuntime, role: str):
             """Propose reusable experience or an explicitly requested preference; application validates promotion."""
             def save():
                 if kind == 'preference':
+                    if runtime.store.platform:
+                        raise StoreError('个人偏好请使用 Agent 记忆的结构化档案。', 422, 'personal_profile_required')
                     if not re.search(r'记住|以后|今后|默认|偏好|remember|prefer', runtime.task.request, re.I):
                         raise StoreError('Preference memory requires an explicit user preference', 422)
                     # Prevent inventions: save the user's bounded wording instead of a new claim.
@@ -583,7 +606,10 @@ def main_tools(runtime: TaskRuntime):
     @tool
     def database_sources() -> dict:
         """List configured read-only database sources; listing never grants query access."""
-        return {'items': runtime.database.list_sources(), 'selected_source_ids': runtime.task.database_source_ids,
+        items = runtime.database.list_sources()
+        if runtime.task.constraints.get('source_mode'):
+            items = [item for item in items if item['source_id'] in runtime.task.database_source_ids]
+        return {'items': items, 'selected_source_ids': runtime.task.database_source_ids,
                 'selected_tables': runtime.task.database_tables}
 
     @tool
@@ -596,6 +622,8 @@ def main_tools(runtime: TaskRuntime):
         """
         def select():
             from src.services import Services
+            if runtime.task.constraints.get('source_mode'):
+                raise StoreError('本轮数据范围已锁定。请从工作台明确选择其他来源。', 403, 'source_selection_locked')
             with runtime.lock:
                 current = set(runtime.task.database_source_ids)
                 chosen = set(source_ids)
@@ -636,12 +664,15 @@ def main_tools(runtime: TaskRuntime):
         """List this session's uploaded files and shared KB candidates; does not authorize their use automatically."""
         return {'selected_file_ids': runtime.task.file_ids, 'files': [
             {k: item.get(k) for k in ('file_id', 'name', 'source', 'profile_status')}
-            for item in runtime.store.list_files(runtime.task.session_id)]}
+            for item in runtime.store.list_files(runtime.task.session_id)
+            if not runtime.task.constraints.get('source_mode') or item['file_id'] in runtime.task.file_ids]}
 
     @tool
     def select_files(file_ids: list[str]) -> dict:
         """Authorize named catalog files clearly selected by the user's request; ask if ambiguous."""
         def select():
+            if runtime.task.constraints.get('source_mode'):
+                raise StoreError('本轮数据范围已锁定。请从工作台明确选择其他来源。', 403, 'source_selection_locked')
             legal = {item['file_id'] for item in runtime.store.list_files(runtime.task.session_id)}
             if not file_ids or any(fid not in legal for fid in file_ids):
                 raise StoreError('文件不在本会话或共享KB合法范围内。', 422)
@@ -1549,17 +1580,18 @@ def _invoke_agent(runtime, role, inputs, config=None):
 
 
 def _perform_workflow(runtime, kind, request, analysis_ids=None, report_id=None):
+    formatting_only = (kind == 'report' and standard_result_report(runtime.task.request)
+                       and not (report_id or runtime.revision_state or runtime.followup_report_edit))
     if (getattr(runtime.store.settings, 'workflow_v2_enabled', False)
             and not (report_id or runtime.revision_state or runtime.followup_report_edit)
-            and not (kind == 'report' and standard_result_report(runtime.task.request)
-                     and (analysis_ids or runtime.analyses or runtime.task.analysis_ids))):
+            and not (formatting_only and (analysis_ids or runtime.analyses or runtime.task.analysis_ids))):
         from src.workflows.runtime import perform_workflow
         return perform_workflow(runtime, kind, request, analysis_ids)
     runtime.workflow_active = True
     # A plain follow-up report refers to the last complete result bundle, even
     # if the coordinator omitted some IDs. Clarification replies with explicitly
     # cleared results, narrowed sources and incomplete bundles are not restored.
-    if (kind=='report' and context_enabled(runtime) and standard_result_report(runtime.task.request)
+    if (formatting_only and context_enabled(runtime)
             and not (runtime.task.analysis_ids or runtime.analyses or runtime.task.parent_task_id
                      or report_id or runtime.revision_state or runtime.followup_report_edit)):
         for tid in reversed(runtime.store.get_session(runtime.task.session_id).get('tasks', [])):
@@ -1610,9 +1642,9 @@ def _perform_workflow(runtime, kind, request, analysis_ids=None, report_id=None)
     # specialist model to paraphrase them or invent further dimensions.
     # The same report tool performs all ordinary source/metric/publication checks.
     ids = list(dict.fromkeys(runtime.task.analysis_ids or analysis_ids or runtime.analyses))
-    has_report_memory = any(entry.get('status')=='active' for entry in runtime.memory.list('report_designer'))
-    if (context_enabled(runtime) and ids and standard_result_report(runtime.task.request) and not has_report_memory
-            and not (runtime.revision_state or runtime.followup_report_edit or report_id)):
+    has_report_memory = any(entry.get('status') == 'active' and entry.get('kind') != 'experience'
+                            for entry in runtime.memory.list('report_designer'))
+    if formatting_only and context_enabled(runtime) and ids and not has_report_memory and not runtime.revision_state:
         runtime.consume('report_designer','render_report')
         runtime.event('agent_assigned','已有结果交报告执行器排版，不新增分析或文案模型调用',role='main',target='report_designer')
         previous = (getattr(runtime.tool_context,'role','unknown'),getattr(runtime.tool_context,'name','tool'))
@@ -1622,12 +1654,19 @@ def _perform_workflow(runtime, kind, request, analysis_ids=None, report_id=None)
                 renderer = next(t for t in report_tools(runtime) if t.name == 'render_report')
                 result = renderer.invoke({'analysis_ids':ids})
             if runtime.terminal_result():
+                if runtime.reports:
+                    runtime.rendered_from_verified_results = True
+                    runtime.event('task_routed', '已复用当前会话的已验证结果生成报告', route='verified_report',
+                                  reason='rendered_verified_results', task_type='report')
                 runtime.event('workflow_fast_path','复用已验证分析，报告已完成',role='report_designer',analysis_count=len(ids),additional_model_calls=0)
                 return runtime.terminal_result()
             runtime.event('workflow_fast_path_fallback','报告校验仍需处理，交报告专家继续',role='report_designer',status=result.get('status'),code=result.get('code'))
         finally:
             runtime.tool_context.role,runtime.tool_context.name = previous
     while not runtime.terminal_result():
+        if runtime.model_factory is build_model and not runtime.store.settings.api_key.get_secret_value():
+            runtime.clarification = '已保留现有分析结果，完成本次报告的其余要求需要配置模型服务。'
+            break
         before = runtime.report_rounds
         runtime.pending_handoff = None
         delegate('report_designer', request)
@@ -1674,7 +1713,8 @@ def build_agents(runtime: TaskRuntime, model_factory=build_model):
                 register_harness_profile(f'{provider}:{identifier}' if provider and identifier else (provider or 'fake'),
                     HarnessProfile(general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)))
         if 'kb_root' not in shared:
-            shared['kb_root'] = runtime.kb.snapshot_root(runtime.task.session_id)
+            shared['kb_root'] = runtime.kb.snapshot_root(runtime.task.session_id,
+                runtime.task.task_id if runtime.task.constraints.get('source_mode') else None)
         backend, permissions, filesystem = role_backend(runtime.store, role, runtime.task.session_id,kb_root=shared['kb_root'])
         prompt_dir = Path(__file__).resolve().parents[1] / 'config' / 'prompts'
         legacy = prompt_dir / 'reference' / f'{role}.txt'
@@ -1683,7 +1723,12 @@ def build_agents(runtime: TaskRuntime, model_factory=build_model):
         prompt = prompt_path.read_text(encoding='utf-8')
         prompt += skill_prompt(role)
         if role == 'main':
-            prompt += '\n最后必须调用finish_task(intent,answer)声明结果类型，然后用简洁中文回复。'
+            prompt += ('\n遇到跨会话引用、历史版本或依据缺失，可主动调用 consult_memory 查证，'
+                       '最多查两次。记忆证据只作参考，沿用本轮授权。最后必须调用finish_task(intent,answer)声明结果类型，默认用简洁中文回复。')
+        from src.agentic_memory import MemoryPolicy
+        profile = MemoryPolicy(runtime.store, runtime.task).profile()
+        if profile:
+            prompt += '\n个人档案默认值，用户本轮明确要求优先：' + json.dumps(profile, ensure_ascii=False)
         tools = common_tools(runtime, role)
         tools += main_tools(runtime) if role == 'main' else analyst_tools(runtime) if role == 'analyst' else report_tools(runtime)
         if (getattr(runtime, 'workflow_node_role', None) == 'analyst'
@@ -1721,7 +1766,7 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
     runtime.model_factory = model_factory or build_model
     if store.lease is not None:
         from src.leases import DurableBudget
-        runtime.workflow_budget = DurableBudget(store, task.task_id, parent=budget)
+        runtime.workflow_budget = budget if isinstance(budget, DurableBudget) else DurableBudget(store, task.task_id, parent=budget)
     elif budget is not None:
         runtime.workflow_budget = budget
     elif getattr(store.settings, 'workflow_v2_enabled', False):
@@ -1741,16 +1786,25 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
                       estimate_seconds=store.estimate_seconds('message', report=report_expected))
     try:
         agents = build_agents(runtime, model_factory or build_model)
-        session = store.get_session(task.session_id)
-        history = [{'role': m['role'], 'content': m['content'][:5000]} for m in session.get('messages', [])[-12:]]
+        from src.agentic_memory import MemoryPolicy
+        memory_policy = MemoryPolicy(store, task)
+        history = memory_policy.window()
+        locked = bool(task.constraints.get('source_mode'))
+        files = [] if locked and not task.file_ids else store.list_files(task.session_id)
         context = {'request': task.request, 'selected_file_ids': task.file_ids, 'expected_outputs': task.expected_outputs,
+                   'session_metadata': memory_policy.metadata(),
+                   'recent_summary': [
+                       {k: item[k] for k in ('event_id', 'task_id', 'category', 'recorded_at', 'status')}
+                       for item in memory_policy.history(current_only=True, limit=4)],
                    'selected_database_source_ids': runtime.task.database_source_ids,
                    'selected_database_tables': runtime.task.database_tables,
-                   'database_sources': runtime.database.list_sources(),
+                   'database_sources': [item for item in runtime.database.list_sources()
+                                        if not locked or item['source_id'] in task.database_source_ids],
                    'available_analysis_ids': runtime.allowed_analysis_ids,
                    'available_reports': runtime.prior_reports[:8],
                    'report_revision_plan': runtime.revision_state,
-                   'file_catalog': [{k: x.get(k) for k in ('file_id', 'name', 'source')} for x in store.list_files(task.session_id)]}
+                   'file_catalog': [{k: x.get(k) for k in ('file_id', 'name', 'source')} for x in files
+                                    if not locked or x['file_id'] in task.file_ids]}
         messages = history + [{'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
         if (context_enabled(runtime) and getattr(store.settings,'workflow_fast_paths',False)
                 and runtime.revision_state):
@@ -1761,6 +1815,13 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
             _perform_workflow(runtime,'report',task.request,
                 report_id=runtime.revision_state['base_report_id'])
             state={'messages':[AIMessage(content='')]}
+        elif (context_enabled(runtime) and store.settings.workflow_fast_paths and task.analysis_ids and direct_reports_enabled(store)
+              and not task.constraints.get('force_workflow') and not runtime.followup_report_edit
+              and standard_result_report(task.request)):
+            runtime.event('workflow_fast_path', '已绑定分析结果，直接进入报告排版', role='main',
+                          mode='verified_report', analysis_count=len(task.analysis_ids))
+            _perform_workflow(runtime, 'report', task.request, analysis_ids=task.analysis_ids)
+            state = {'messages': [AIMessage(content='')]}
         else:
             state = _invoke_agent(runtime, 'main', {'messages': messages}, {'recursion_limit': store.settings.max_agent_steps})
         runtime.check()
@@ -1838,6 +1899,8 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
                 if runtime.report_limitations:
                     final += '\n\n' + '；'.join(runtime.report_limitations)
             result = {'status': 'completed', 'final_response': final, 'analysis_ids': ids, 'report_ids': runtime.reports}
+            if runtime.reports and getattr(runtime, 'rendered_from_verified_results', False):
+                result['execution_mode'] = 'verified_report'
             if runtime.report_revision_info:
                 result['report_revision'] = runtime.report_revision_info
         elif data_needed:
@@ -1848,6 +1911,16 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
             result = {'status': 'completed', 'final_response': redact(final, store), 'analysis_ids': [], 'report_ids': []}
         verified = bool(runtime.analyses or runtime.reports or runtime.answer_metric_refs)
         if verified and result['status'] == 'completed':
+            evidence = []
+            for ref in runtime.retrieved_references:
+                if ref['file_id'] in runtime.task.file_ids:
+                    record = runtime.selected(ref['file_id'])
+                    store.resolve_file(record['file_id'], task.session_id)
+                    if record['hash'] != ref['source_hash']:
+                        raise StoreError('引用来源已变化，请重新检索。',409,'stale_source')
+                    evidence.append({key:ref[key] for key in ('file_id','source_hash','location','chunk_id')})
+            if evidence:
+                result['references'] = evidence
             # Deterministic experience capture: one verified, deduplicated entry
             # per successful delivery so the specialists' memory stays alive
             # without depending on the model choosing to propose. Promotion still

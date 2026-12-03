@@ -9,7 +9,8 @@ ROOT=Path(__file__).resolve().parents[1]
 def source_fingerprint(root=ROOT):
     root=Path(root)
     files=sorted([*root.joinpath('src').rglob('*.py'),*root.joinpath('config/prompts').glob('*.txt'),
-                  *root.joinpath('config/metrics').glob('*.json'),*root.joinpath('templates').glob('*')])
+                  *root.joinpath('config/metrics').glob('*.json'),*root.joinpath('config/file-domains').glob('*.json'),
+                  *root.joinpath('templates').glob('*')])
     signature=tuple((str(p),p.stat().st_mtime_ns,p.stat().st_size) for p in files if p.is_file())
     return _digest(signature, str(root))
 

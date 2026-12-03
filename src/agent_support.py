@@ -101,7 +101,7 @@ def _transient_model_failure(exc: BaseException) -> bool:
 MODEL_RETRY_BACKOFF_SECONDS = (2, 8, 20)
 
 
-def _model_call_with_retry(runtime, role: str, call_id: str, handler, request):
+def _model_call_with_retry(runtime, role: str, call_id: str, handler, request, *, attempt_receipt=None):
     """Patient app-level retries for transient model-service failures.
 
     A single 429/timeout/connection blip after the SDK retries would otherwise
@@ -109,6 +109,17 @@ def _model_call_with_retry(runtime, role: str, call_id: str, handler, request):
     retry elsewhere). The escalating backoff bridges ~30s of proxy instability;
     cancellation/timeout checks still run between attempts.
     """
+    from src.llm import fallback_attempt_hook
+    configured_model = getattr(getattr(request, 'model', None), 'model_name', '')
+    receipt = attempt_receipt if attempt_receipt is not None else {}
+
+    def record_attempt(identity, model):
+        receipt.update(call_id=identity, model=model, started=time.perf_counter())
+        active = vars(runtime).get('active_model_calls')
+        if isinstance(active, dict):
+            active[role] = (identity, receipt['started'])
+        runtime.event('model_started', f'{role} 开始模型调用', role=role, model=model, call_id=identity)
+
     for attempt, backoff in enumerate(MODEL_RETRY_BACKOFF_SECONDS, start=1):
         # Legacy stubs and unittest.Mock synthesize arbitrary attributes on
         # getattr; only an explicitly installed task budget is authoritative.
@@ -128,16 +139,13 @@ def _model_call_with_retry(runtime, role: str, call_id: str, handler, request):
                 payload += json.dumps([convert_to_openai_tool(t) for t in request.tools], ensure_ascii=False)
                 chars = len(payload.encode('utf-8')) + 512
                 reservation = budget.reserve(output + chars)
-                from src.llm import fallback_attempt_hook
-                def account_fallback(position, actual_model):
+            def account_fallback(position, actual_model):
+                if budget:
                     extra = budget.reserve(output + chars)
-                    # A preceding provider failed without a complete usage
-                    # receipt. Keep its estimate while the successful receipt
-                    # is charged by the outer reservation below.
                     budget.settle(extra, None)
-                    runtime.event('model_started', '切换备用提供商尝试，已计入共享预算',
-                        role=role, model=actual_model, call_id=f'{call_id}.fallback.{attempt}.{position}')
-                hook_token = fallback_attempt_hook.set(account_fallback)
+                record_attempt(f'{call_id}.fallback.{attempt}.{position}', actual_model)
+            hook_token = fallback_attempt_hook.set(account_fallback)
+            record_attempt(call_id if attempt == 1 else f'{call_id}.retry.{attempt}', configured_model)
             response = handler(request)
             if budget:
                 usages = [getattr(m, 'usage_metadata', None) for m in getattr(response, 'result', [])]

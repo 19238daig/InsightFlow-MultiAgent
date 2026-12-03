@@ -2,12 +2,13 @@
 import argparse
 import hashlib
 import json
+from math import ceil
 from pathlib import Path
 import sys
 import time
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from src.acceptance_suite import retrieval_cases
+from src.acceptance_suite import retrieval_cases,policy_retrieval_cases
 from src.backends import KnowledgeService
 from src.config import Settings, get_settings
 from src.retrieval import bm25_scores, reciprocal_rank_fusion
@@ -19,9 +20,19 @@ from src.vector_index import VectorIndex, build_embedder
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--backend',choices=['local','ollama'],default='local')
-    args=p.parse_args(); documents,cases=retrieval_cases()
-    path=ROOT/'config/benchmarks/retrieval-v2.json'
-    path.write_text(json.dumps(dict(version='retrieval-v2',documents=documents,cases=cases),ensure_ascii=False,indent=2),encoding='utf-8')
+    p.add_argument('--suite',choices=['retrieval-v2','policy-versions','pending-versions'],default='retrieval-v2')
+    args=p.parse_args()
+    if args.suite == 'pending-versions':
+        from eval_kb_updates import compare_updates
+        root = ROOT / '.runtime/retrieval-evaluations' / new_id()
+        root.mkdir(parents=True)
+        report = compare_updates(root, args.backend, get_settings())
+        (root / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+        print(json.dumps({'path': str(root), 'phases': report['phases']}, ensure_ascii=False, indent=2))
+        return
+    documents,cases=(policy_retrieval_cases() if args.suite=='policy-versions' else retrieval_cases())
+    path=ROOT/'config/benchmarks'/(args.suite+'.json')
+    path.write_text(json.dumps(dict(version=args.suite,documents=documents,cases=cases),ensure_ascii=False,indent=2),encoding='utf-8')
     root=ROOT/'.runtime/retrieval-evaluations'/new_id();root.mkdir(parents=True)
     source=get_settings()
     store=Store(Settings(workspace=root,embedding_backend=args.backend,ollama_url=source.ollama_url,
@@ -38,13 +49,20 @@ def main():
     with VectorIndex(root/'retrieval.sqlite',embedder) as index:
         for key,c in zip(ids,chunks):index.upsert('eval',key,c['text'])
         cache={}
+        timings={name:{} for name in ('bm25','dense','hybrid','reranker')}
         for c in cases:
             query=c['query']
+            started=time.perf_counter()
             dense=[key for key,_,_ in index.search('eval',query,k=len(chunks))]
+            after_dense=time.perf_counter()
             scores=bm25_scores(query,[x['text'] for x in chunks])
             sparse=[ids[i] for i in sorted(range(len(ids)),key=lambda i:-scores[i]) if scores[i]>0]
+            after_sparse=time.perf_counter()
             fused=reciprocal_rank_fusion([dense,sparse])
             hybrid=sorted(fused,key=lambda key:-fused[key])
+            timings['dense'][query]=after_dense-started
+            timings['bm25'][query]=after_sparse-after_dense
+            timings['hybrid'][query]=time.perf_counter()-started
             cache[query]=dict(bm25=sparse,dense=dense,hybrid=hybrid)
         result={}
         for variant in ['bm25','dense','hybrid']:
@@ -57,13 +75,24 @@ def main():
         lookup=dict(zip(ids,chunks))
         applications=[]
         def rank(q,k):
+            started=time.perf_counter()
             candidates=[dict(lookup[key],chunk_id=key) for key in cache[q]['hybrid'][:max(k*2,8)]]
             ranked,applied=rerank(store.settings,q,candidates,top_k=k)
+            timings['reranker'][q]=timings['hybrid'][q]+time.perf_counter()-started
             applications.append(applied)
             return ranked
         rows=evaluate_cases(cases,rank);result['reranker']=dict(summary=aggregate(rows),cases=rows,
             actually_reranked=sum(applications),fallback_queries=len(applications)-sum(applications))
-    report=dict(version='retrieval-v2',scope='synthetic_12_documents_60_paraphrased_queries',
+    for name,variant in result.items():
+        by_id={c['id']:c['split'] for c in cases}
+        durations=sorted(timings[name].values())
+        variant['query_ms']={k:round(1000*durations[ceil(len(durations)*q)-1],3)
+                             for k,q in [('p50',.5),('p95',.95)]}
+        for row in variant['cases']:
+            row['query_ms']=round(timings[name][row['query']]*1000,3)
+        variant['by_split']={part:aggregate([r for r in variant['cases'] if by_id[r['id']]==part])
+                             for part in set(by_id.values())}
+    report=dict(version=args.suite,scope=f'synthetic_{len(documents)}_documents_{len(cases)}_queries',
         suite_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),embedder=embedder[0],
         reranker_available=available,reranker_dtype=store.settings.reranker_dtype,results=result,model_api_tokens=0)
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')

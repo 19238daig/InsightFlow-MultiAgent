@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Drawer, Tag } from 'antd';
 import {
   DownloadOutlined,
   ExpandOutlined,
+  EyeOutlined,
   FileExcelOutlined,
   FileTextOutlined,
   EditOutlined,
@@ -12,8 +13,13 @@ import {
 import { api, artifactURL } from '../../shared/api/client';
 import type { Artifact, Session, Version } from '../../shared/api/types';
 import { useUI } from '../../shared/state';
+import { useScrollReveal } from '../../shared/useScrollReveal';
 import { Blank, bytes, date, ErrorNotice, errorMessage } from '../../shared/ui';
-export function ReportAttachment({ sid, version }: { sid: string; version: Version }) {
+export function ReportAttachment({ sid, version, inConversation = true }: {
+  sid: string;
+  version: Version;
+  inConversation?: boolean;
+}) {
   const [preview, setPreview] = useState<string>();
   const [diffOpen, setDiffOpen] = useState(false);
   const patch = useUI((s) => s.patch);
@@ -23,6 +29,7 @@ export function ReportAttachment({ sid, version }: { sid: string; version: Versi
     try {
       const task = await api.task(version.task_id);
       patch(sid, {
+        sourceMode: 'manual',
         base: {
           id: artifact.artifact_id,
           label: `版本 ${version.number ?? ''} · ${version.title}`,
@@ -48,8 +55,9 @@ export function ReportAttachment({ sid, version }: { sid: string; version: Versi
           aria-label={`报告附件 ${version.title}`}
         >
           <div className="ds-report-heading">
-            <span className="ds-file-icon">
+            <span className="ds-file-icon" aria-hidden="true">
               {a.mime_type === 'text/html' ? <FileTextOutlined /> : <FileExcelOutlined />}
+              <b>{a.name.split('.').length > 1 ? a.name.split('.').at(-1)?.toUpperCase() : 'FILE'}</b>
             </span>
             <div>
               <small>
@@ -68,11 +76,14 @@ export function ReportAttachment({ sid, version }: { sid: string; version: Versi
                 {a.mime_type === 'text/html' && (
                   <Button
                     size="small"
+                    className="ds-preview-button"
+                    icon={<EyeOutlined />}
+                    aria-expanded={preview === a.artifact_id}
                     onClick={() =>
                       setPreview(preview === a.artifact_id ? undefined : a.artifact_id)
                     }
                   >
-                    {preview === a.artifact_id ? '收起预览' : '在对话中预览'}
+                    {preview === a.artifact_id ? '收起预览' : inConversation ? '在对话中预览' : '预览报告'}
                   </Button>
                 )}
                 <Button
@@ -155,21 +166,50 @@ function RevisionDiff({ diff, baseNumber }: { diff: NonNullable<Version['diff']>
   );
 }
 export function ReportsPage({ session }: { session: Session }) {
+  const page = useRef<HTMLDivElement>(null);
   const versions = session.report_versions ?? [];
+  useEffect(() => {
+    const root = page.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.setAttribute('data-entered', '');
+          observer.unobserve(entry.target);
+        }
+      }
+    }, { root });
+    root.querySelectorAll('.ds-report-version:not([data-entered])').forEach(row => observer.observe(row));
+    return () => observer.disconnect();
+  }, [session.session_id, session.report_versions]);
+  const reveal = useScrollReveal<HTMLDivElement>(
+    [session.session_id, session.report_versions?.length],
+    '.ds-report-version',
+  );
+  const attach = (node: HTMLDivElement | null) => {
+    page.current = node;
+    reveal.current = node;
+  };
   return (
-    <div className="ds-page-content">
+    <div ref={attach} className="ds-page-content">
       <div className="ds-page-heading">
         <div>
           <h2>文件与报告</h2>
-          <p>按版本保存，每次修改都保留原文件。</p>
+          <p>按版本保存，每次修改都保留原文件；对话中可随时基于任一版本继续修订。</p>
         </div>
-        <Tag>{versions.length} 个版本</Tag>
+        <span className="ds-count-chip">
+          <b>{versions.length}</b> 个版本
+        </span>
       </div>
       {versions.length ? (
         versions.map((v) => (
-          <div key={v.version ?? v.task_id} className="ds-report-version">
+          <div
+            key={v.version ?? v.task_id}
+            className="ds-report-version ds-reveal-item"
+            data-reveal
+          >
             <small className="ds-hint">{date(String(v.created_at ?? ''))}</small>
-            <ReportAttachment sid={session.session_id} version={v} />
+            <ReportAttachment sid={session.session_id} version={v} inConversation={false} />
           </div>
         ))
       ) : (

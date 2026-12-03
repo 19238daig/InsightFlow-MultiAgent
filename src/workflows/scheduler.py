@@ -16,6 +16,7 @@ class WorkflowScheduler:
         self.kind = kind
         settings = runtime.store.settings
         self.parallel = getattr(settings, 'workflow_max_parallel', 2)
+        self.ready_since = {}
         self.max_attempts = getattr(settings, 'workflow_node_attempts', 2)
         effective_task = runtime.task.model_copy(update={'analysis_ids': list(dict.fromkeys(
             [*runtime.task.analysis_ids, *getattr(runtime, 'workflow_input_analysis_ids', [])]))})
@@ -99,10 +100,20 @@ class WorkflowScheduler:
                            node_id=node.node_id, target_nodes=sorted(targets))
         return True
 
-    def wave(self):
-        self.runtime.check()
+    def _mark_ready(self):
         ready = [n for n in self.plan.nodes if self.ledger['nodes'][n.node_id]['status'] == 'pending'
                  and all(self.ledger['nodes'][d]['status'] == 'succeeded' for d in n.depends_on)]
+        current = {n.node_id for n in ready}
+        for key in set(self.ready_since) - current:
+            del self.ready_since[key]
+        for node in ready:
+            if node.node_id not in self.ready_since:
+                self.ready_since[node.node_id] = (time.monotonic(), utcnow())
+        return ready
+
+    def wave(self):
+        self.runtime.check()
+        ready = self._mark_ready()
         if not ready:
             if all(x['status'] == 'succeeded' for x in self.ledger['nodes'].values()):
                 self.ledger['status'] = 'succeeded'
@@ -117,6 +128,8 @@ class WorkflowScheduler:
                 state = self.ledger['nodes'][node.node_id]
                 attempt = dict(attempt_id=new_id(), task_id=self.runtime.task.task_id,
                                started_at=utcnow(), status='running')
+                ready_clock, ready_at = self.ready_since.pop(node.node_id)
+                attempt.update(ready_at=ready_at, ready_wait_seconds=round(time.monotonic() - ready_clock, 6))
                 if self.runtime.store.lease:
                     attempt.update(lease_owner=self.runtime.store.lease.owner,
                                    fencing_token=self.runtime.store.lease.token)
@@ -124,7 +137,8 @@ class WorkflowScheduler:
                 state['attempts'].append(attempt)
                 save(self.runtime, self.ledger)
                 self.runtime.event('node_started', '开始执行工作流节点', node_id=node.node_id,
-                                   role=node.role, attempt_id=attempt['attempt_id'])
+                                   role=node.role, attempt_id=attempt['attempt_id'],
+                                   ready_at=ready_at, ready_wait_seconds=attempt['ready_wait_seconds'])
                 inputs = self._inputs(node)
                 feedback = copy.deepcopy(state.get('repair_feedback'))
                 context = copy_context()  # one Context per concurrently running thread
@@ -153,6 +167,7 @@ class WorkflowScheduler:
                         self.ledger['status'] = 'waiting_user'
                     if node.role == 'verifier':
                         self._repair(node, result)
+                    self._mark_ready()
                     self.runtime.event('node_finished', '工作流节点已保存', node_id=node.node_id,
                                        role=node.role, attempt_id=attempt['attempt_id'],
                                        duration_seconds=round(time.monotonic() - started, 3))

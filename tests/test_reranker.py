@@ -50,8 +50,10 @@ def test_rerank_preserves_hybrid_order_on_inference_failure(tmp_path, monkeypatc
     assert items==candidates[:1] and not applied
 
 
-@pytest.mark.skipif(not __import__('os').environ.get('RERANKER_MODEL_PATH'),
-    reason='Optional local model: set RERANKER_MODEL_PATH explicitly')
+@pytest.mark.skipif(
+    not __import__('pathlib').Path(
+        r'E:\RAG models\Reranker model\hub\models--BAAI--bge-reranker-v2-m3\snapshots').exists(),
+    reason='local reranker snapshot not present')
 def test_real_reranker_ranks_relevant_passage_first():
     # Keep native Torch/BLAS allocation and thread pools out of the long-lived
     # pytest process. This still loads the real configured model and scores

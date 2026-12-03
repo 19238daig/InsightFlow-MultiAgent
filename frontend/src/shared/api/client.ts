@@ -121,7 +121,7 @@ export const api = {
   invalidateMemory: (role: string, id: string, reason: string) =>
     write(`/memories/${role}/${id}/invalidate`, { reason }),
   knowledgeIndex: (sid: string) => read<{ready: boolean; generation?: string; built_at?: string;
-    chunks: number; embedder?: string}>(`/sessions/${sid}/knowledge-index`),
+    chunks: number; embedder?: string; pending_files?: number; keyword_fallback_limit?: number}>(`/sessions/${sid}/knowledge-index`),
   rebuildKnowledgeIndex: (sid: string) => write<{task_id: string}>(`/sessions/${sid}/knowledge-index`),
 };
 export function uploadFiles(

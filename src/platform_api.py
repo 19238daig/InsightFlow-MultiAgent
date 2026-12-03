@@ -14,6 +14,11 @@ from src.storage import StoreError
 COOKIE = 'ds_session'
 
 
+def task_sources_visible(record, scope=None):
+    scope = workspace_context.get() if scope is None else scope
+    return scope is None or set(record['spec'].get('database_source_ids', [])) <= set(scope.get('sources', []))
+
+
 def trusted_origin(request):
     origin = request.headers.get('origin')
     if not origin:
@@ -64,14 +69,22 @@ def register_platform(app, store):
         if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
             if not trusted_origin(request):
                 return JSONResponse(status_code=403, content={'code':'origin_not_allowed','message':'请求来源不匹配。'})
-            if scope['role'] == 'viewer' and path not in {prefix + '/auth/logout', prefix + '/auth/workspace', prefix + '/auth/password'}:
+            if scope['role'] == 'viewer' and path not in {prefix + '/auth/logout', prefix + '/auth/workspace', prefix + '/auth/password', prefix + '/channels/feishu/binding/unbind'}:
                 return JSONResponse(status_code=403, content={'code':'read_only_workspace','message':'当前角色为查看者，不能提交或修改任务。'})
         user_token, workspace_token = actor_context.set(actor), workspace_context.set(scope)
         try:
             parts = path[len(prefix):].strip('/').split('/')
             if len(parts) > 1 and parts[0] in {'sessions', 'tasks', 'artifacts'}:
-                sid = parts[1] if parts[0] == 'sessions' else (
-                    store.get_task(parts[1])['session_id'] if parts[0] == 'tasks' else store.get_artifact(parts[1]).session_id)
+                sid = parts[1]
+                record = None
+                if parts[0] == 'tasks':
+                    record = store.get_task(parts[1])
+                elif parts[0] == 'artifacts':
+                    record = store.get_task(store.get_artifact(parts[1]).task_id)
+                if record is not None:
+                    sid = record['session_id']
+                    if not task_sources_visible(record, scope):
+                        raise StoreError('数据来源授权已撤销。', 403, 'source_not_granted')
                 store.get_session(sid)  # Uniform 404 for cross-workspace resources.
             if path == prefix + '/kb/refresh' and not actor['platform_admin']:
                 raise StoreError('共享知识库维护需要平台管理员。', 403, 'admin_required')

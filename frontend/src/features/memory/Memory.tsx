@@ -4,6 +4,7 @@ import { App, Button, Input, List, Modal, Select, Tag } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import { api } from '../../shared/api/client';
 import { Blank, date, ErrorNotice, errorMessage, Loading } from '../../shared/ui';
+import { MemoryPolicyPanel } from './MemoryPolicyPanel';
 export default function Memory() {
   const [role, setRole] = useState('analyst');
   const { message } = App.useApp();
@@ -45,7 +46,14 @@ export default function Memory() {
       <div className="ds-page-heading">
         <div>
           <h2>Agent 记忆</h2>
-          <p>两位专家独立保存经验与偏好。失效和被替代的记忆保留记录，不再参与后续检索。</p>
+          <p>管理个人档案和项目规则，按日期回看 Agent 当时掌握的信息。</p>
+        </div>
+      </div>
+      <MemoryPolicyPanel />
+      <div className="ds-page-heading">
+        <div>
+          <h3>专家经验</h3>
+          <p>分析和报告专家各自积累已经验证的经验。</p>
         </div>
         <Select
           aria-label="选择专家记忆"

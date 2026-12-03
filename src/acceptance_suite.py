@@ -42,7 +42,10 @@ def business_cases():
         for i, (text, condition) in enumerate(filters):
             query = f"SELECT {expression} FROM olist.orders o JOIN olist.customers c ON c.customer_id=o.customer_id {join} WHERE o.order_status='delivered'{condition}"
             add(dict(id=f'sql-{key}-{i}', family='sql-'+key, category='sql',
-                request=f'查询 Olist 的{label}。{text}。只返回最终结论。', sql=query, metric=metric))
+                request=f'查询 Olist 的{label}。{text}。只返回最终结论。', sql=query, metric=metric,
+                oracle_contract={'source_id':'olist','unit':{'orders':'订单','customers':'客户','aov':'BRL/订单'}.get(key,'BRL'),
+                    'grain':{'orders':'order_id','customers':'customer_unique_id','gmv':'order_item','payments':'payment','aov':'order_id'}[key],
+                    'scope':text or '全部已交付订单','tolerance':0 if key in {'orders','customers'} else .005}))
     for dataset, values in DATASETS.items():
         clean = [v for v in values if v is not None]
         for op, label, expected in [('range', '同时计算amount最小值和最大值', {'amount_min': min(clean), 'amount_max': max(clean)}),
@@ -70,10 +73,38 @@ def business_cases():
         '计算库存周转天数，暂未给库存和销货成本，请先问我缺少哪些输入。',
         '分析广告ROI，但未提供广告费和归因收入，请先澄清。',
         '请预测下周销量，但历史销量尚未提供，请先说明数据需求并询问。']
+    required = [
+        [['收入', '营收'], ['成本']], [['分子', '转化数'], ['分母', '访问数']],
+        [['文件', '来源', '数据集']], [['日期', '月份', '时间'], ['数据', '文件']],
+        [['客户', '用户'], ['订单']], [['成本'], ['运费']],
+        [['实验组', '实验分组'], ['对照组', '分组'], ['样本']],
+        [['库存'], ['成本']], [['广告费', '投入'], ['收入', '收益']],
+        [['历史', '过去'], ['销量', '销售']],
+    ]
     for i, request in enumerate(questions):
-        add(dict(id=f'clarify-{i}', family=f'clarify-{i}', category='clarification', request=request, expected_status='waiting_user'))
-    assert len(cases) == 100
+        add(dict(id=f'clarify-{i}', family=f'clarify-{i}', category='clarification', request=request,
+                 expected_status='waiting_user', required_concepts=required[i]))
+        if i == 1:
+            cases[-1]['split'] = 'diagnostic'
+    cases.append(dict(id='clarify-retention-window', family='retention-window', split='heldout',
+                      category='clarification', request='我想核对客户留存率，还没有确定起始客群和观察窗口，请先确认口径。',
+                      required_concepts=[['客群', '群体', '队列'], ['窗口', '周期', '时段']],
+                      expected_status='waiting_user'))
     return cases
+
+
+def regional_workflow_case():
+    return dict(id='regional-policy-sql-report',family='regional-freight-review',split='validation',
+        category='policy_sql_report', title='SP 运费复盘',
+        fact='运费复盘制度 2025-B 第3条：运费占比按已交付商品行运费合计除以商品金额合计，以客户州、购买年为准。不推断没有证据的原因。',
+        request='按知识库《运费复盘制度》2025-B第3条，使用 Olist 生成题为“SP 运费复盘”的 HTML 报告。'
+                '计算客户州 SP 在2017和2018年的运费占比，判断占比是否变化。分别登记 freight_pct_2017、freight_pct_2018 百分数指标，说明制度版本并引用条款。',
+        sql="""SELECT extract(year FROM o.order_purchase_timestamp)::int,
+                      100*sum(i.freight_value)/nullif(sum(i.price),0)
+               FROM olist.orders o JOIN olist.customers c USING(customer_id)
+               JOIN olist.order_items i USING(order_id)
+               WHERE o.order_status='delivered' AND c.customer_state='SP'
+               GROUP BY 1 ORDER BY 1""")
 
 
 def retrieval_cases():
@@ -90,3 +121,23 @@ def retrieval_cases():
             chunk = hashlib.md5(f'kb_{key}::paragraph 1'.encode()).hexdigest()
             cases.append(dict(id=f'{key}-{i}', family=key, split=split(key), query=query, k=5, qrels={chunk:4}))
     return documents, cases
+
+
+def policy_retrieval_cases():
+    """Same-title revisions and near-neighbour policies, with family-disjoint labels."""
+    families=[
+        ('ordinary','普通售后','处理时长','小时',48,24,'development'),
+        ('return','退货申请','签收后申请期限','天',14,7,'development'),
+        ('repair','维修工单','首次响应时长','小时',12,8,'heldout'),
+        ('refund','退款复核','复核处理期限','天',5,3,'heldout'),
+    ]
+    docs,cases={},[]
+    for family,topic,metric,unit,old,new,partition in families:
+        for version,period,value in [('A','上半年',old),('B','下半年',new)]:
+            key=f'{family}_{version}'
+            docs[key]=f'售后服务制度。2025年{period}有效。第3条规定，{topic}的{metric}为{value}{unit}。'
+            cid=hashlib.md5(f'kb_{key}::paragraph 1'.encode()).hexdigest()
+            for index,question in enumerate([f'2025年{period}的{topic}{metric}是多少？',
+                                             f'核对{topic}是否超期，使用2025年{period}哪条制度？']):
+                cases.append(dict(id=key+str(index),family=family,split=partition,query=question,k=3,qrels={cid:4}))
+    return docs,cases

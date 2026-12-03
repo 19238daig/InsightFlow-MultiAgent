@@ -99,6 +99,22 @@ services:
     security_opt: ['no-new-privileges:true']
     cap_drop: ['ALL']
 
+  feishu:
+    profiles: ['feishu']
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.feishu
+    image: ds-studio-feishu:local
+    command: ['python', '-m', 'src.channels.feishu']
+    env_file: ${FEISHU_ENV_FILE:-.env.feishu}
+    environment: *environment
+    volumes: *volumes
+    extra_hosts: ['host.docker.internal:host-gateway']
+    init: true
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: ['ALL']
+
   worker:
     image: ds-studio-app:local
     build:

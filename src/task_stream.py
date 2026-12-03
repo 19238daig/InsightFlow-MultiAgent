@@ -206,6 +206,18 @@ class StreamJournal:
             answer = (event['data'].get('answer', '') if event['kind'] == 'final' else
                       old.get('answer', '') + event['data']['text'])
             _atomic(checkpoint, {'seq': event['seq'], 'answer': answer[:65536]})
+        # Two observation events per task at most. Keep stream delivery independent
+        # of model streaming and only time content actually published to the user.
+        milestone = None
+        if event['kind'] == 'progress':
+            milestone = 'first_progress'
+        elif event['kind'] in {'verified_answer_segment','artifact_ready'} or (
+                event['kind']=='final' and event['data'].get('status')=='succeeded' and event['data'].get('answer')):
+            milestone = 'first_content'
+        if milestone:
+            path = self.directory / (milestone + '.json')
+            if not path.exists():
+                _atomic(path, event['created_at'])
         return event
 
     def checkpoint(self):
@@ -213,6 +225,16 @@ class StreamJournal:
         with self.store.lock, self.local_lock:
             self._assert_owner()
             return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'seq': 0, 'answer': ''}
+
+
+def stream_times(store, task):
+    directory = store.safe_path(f'state/streams/{identifier(task["session_id"])}/{identifier(task["task_id"])}')
+    times = {}
+    for name in ('first_progress','first_content'):
+        path = directory / (name + '.json')
+        if path.exists():
+            times[name] = json.loads(path.read_text(encoding='utf8'))
+    return times
 
 
 def publish(store, task_id: str, kind: str, *, role: str | None = None, **data):
@@ -295,6 +317,7 @@ def lifecycle_event(store, task_id, event_type, message='', **details):
         'repair_requested': '校验发现问题，正在定点修复。',
         'running': '已开始处理。', 'profiling': '正在准备所选数据。',
         'profile_ready': '所选数据已就绪。', 'agent_assigned': '已分配处理任务。',
+        'source_resolving': '正在识别本轮数据来源。', 'source_resolved': '已完成本轮来源判断。',
         'model_started': '正在理解请求与整理结果。', 'sql_started': '正在查询数据。',
         'sql_completed': '查询结果已完成验证。', 'analysis_ready': '分析结果已就绪。',
         'report_validation': '正在校验报告。', 'report_revision_prepared': '已锁定报告版本与修改范围。',

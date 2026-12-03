@@ -47,8 +47,9 @@ class ReadOnlyBackend(FilesystemBackend):
 
 
 class KnowledgeService:
-    def __init__(self, store):
+    def __init__(self, store, file_ids=None):
         self.store = store
+        self.file_ids = None if file_ids is None else frozenset(file_ids)
 
     def semantic_search(self, session_id: str, query: str, limit: int = 6) -> list[dict]:
         """Hybrid KB chunk retrieval: vector similarity merged with keyword overlap.
@@ -56,6 +57,9 @@ class KnowledgeService:
         Chunks come from snippets(); the vector index lives in
         state/vector_index.sqlite under the kb:<session_id> namespace and is
         rebuilt lazily from the current file hashes."""
+        if self.file_ids is not None:
+            chunks = [dict(c, generation=None, retrieval='scoped_keyword') for c in self.snippets(session_id)]
+            return self._rank(session_id, query, limit, chunks, {})
         if getattr(self.store.settings, 'kb_background_indexing', False):
             from src.knowledge_index import KnowledgeIndex
             chunks, vector_hits = KnowledgeIndex(self.store).candidates(session_id, query, limit)
@@ -102,15 +106,24 @@ class KnowledgeService:
         results = reranked[:max(0, min(limit, 50))]
         # A generation is immutable, but permissions/source files may have
         # changed since it was built. Reauthorize real returned references.
+        from src.storage import StoreError
+        verified_versions = {}
         for fid in {item['file_id'] for item in results}:
-            self.store.resolve_file(fid, session_id)
-        return results
+            try:
+                self.store.resolve_file(fid, session_id)
+                verified_versions[fid] = self.store.get_file(fid, session_id)['hash']
+            except StoreError as exc:
+                if exc.code != 'not_found':
+                    raise
+        return [item for item in results if item['hash'] == verified_versions.get(item['file_id'])]
 
     def snippets(self, session_id: str) -> list[dict]:
+        if self.file_ids == frozenset():
+            return []
         records = self.store.list_files(session_id)
         result = []
         for item in records:
-            if item['source'] != 'kb':
+            if item['source'] != 'kb' or (self.file_ids is not None and item['file_id'] not in self.file_ids):
                 continue
             path = self.store.resolve_file(item['file_id'], session_id)
             if path.suffix.lower() in {'.md', '.txt', '.html', '.htm'}:
@@ -142,8 +155,10 @@ class KnowledgeService:
         scored = [(sum(t in (x['name'] + ' ' + x['text']).casefold() for t in terms), x) for x in self.snippets(session_id)]
         return [x for score, x in sorted(scored, key=lambda v: v[0], reverse=True) if score > 0][:min(limit, 8)]
 
-    def snapshot_root(self, session_id):
+    def snapshot_root(self, session_id, task_id=None):
         directory = self.store.cache_path('indexes/agent_kb/' + session_id)
+        if task_id:
+            directory = directory / task_id
         if self.store.lease:
             directory = directory / ('attempt_' + str(self.store.lease.token))
         directory.mkdir(parents=True, exist_ok=True)

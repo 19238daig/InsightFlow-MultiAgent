@@ -44,6 +44,31 @@ def test_queue_single_slot_and_order(tmp_path):
     assert len([m for m in store.get_session(sid)['messages'] if m['role'] == 'assistant']) == 2
 
 
+def test_queue_poll_recovers_after_postgres_out_of_memory(tmp_path, monkeypatch):
+    from psycopg.errors import OutOfMemory
+
+    store = Store(Settings(workspace=tmp_path, _env_file=None))
+    sid = store.new_session()['session_id']
+    task = Services(store).submit(sid, MessageRequest(content='test'))
+    worker = Worker(store)
+    list_tasks = store.list_tasks
+    fail = True
+
+    def temporary_outage(**kwargs):
+        nonlocal fail
+        if fail:
+            fail = False
+            raise OutOfMemory()
+        return list_tasks(**kwargs)
+
+    monkeypatch.setattr(store, 'list_tasks', temporary_outage)
+    assert worker.claim() is None
+    assert worker._last_claim_attempt > time.monotonic()
+    assert store.get_task(task['task_id'])['status'] == 'queued'
+    assert worker.run_once(explicit_test_runner, subprocess_mode=False)
+    assert store.get_task(task['task_id'])['status'] == 'succeeded'
+
+
 def test_spawn_execution_is_supported(tmp_path):
     store = Store(Settings(workspace=tmp_path, _env_file=None))
     sid = store.new_session()['session_id']

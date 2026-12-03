@@ -12,6 +12,8 @@ from collections.abc import Mapping
 
 from langchain.agents.middleware import AgentMiddleware
 
+from src.source_report import standard_result_report
+
 
 def enabled(runtime) -> bool:
     return getattr(runtime.store.settings, 'context_policy', 'off') == 'enforce'
@@ -37,22 +39,6 @@ def revision_digest(state):
         'base_analysis_ids', 'targets', 'supplemental_analysis_ids', 'supplement_request') if key in state}
 
 
-def standard_result_report(request: str) -> bool:
-    """Only a formatting-only request, never a new subject/chart/style/edit.
-
-    The complete request must match. Novel business requirements cannot be
-    discarded by matching a loose substring such as 'generate report'.
-    """
-    import re
-    text = re.sub(r'[\s，。！!,.、：:;；?？]', '', request).casefold()
-    chinese = (r'(?:请)?(?:帮我)?(?:(?:根据|基于|使用|把|将)?'
-               r'(?:刚才|刚刚|上次|上述|以上|已有|当前|本次)(?:的)?(?:分析结果|分析|结果))?'
-               r'(?:生成|制作|导出|整理成|转成|输出)(?:一份|一个)?(?:中文)?'
-               r'(?:(?:html|excel|xlsx)(?:和|及|与|/)?)*(?:分析)?报告')
-    english = r'(?:please)?(?:generate|create|export)(?:a)?(?:(?:html|excel|xlsx)(?:and|/)?)*(?:analysis)?report(?:from(?:the)?(?:previous|above|existing)results)?'
-    return bool(re.fullmatch(chinese, text) or re.fullmatch(english, text))
-
-
 class ContextPolicyMiddleware(AgentMiddleware):
     """Expose the relevant role's thin tool menu, while retaining backend guards.
 
@@ -67,7 +53,7 @@ class ContextPolicyMiddleware(AgentMiddleware):
         if mode == 'off':
             return handler(request)
         names = {tool_name(value) for value in request.tools}
-        common = {'ask_user', 'search_kb', 'kb_semantic_search', 'metric_catalog', 'memory_search', 'memory_propose', 'read_file'}
+        common = {'ask_user', 'search_kb', 'kb_semantic_search', 'metric_catalog', 'memory_search', 'memory_propose', 'consult_memory', 'read_file'}
         if self.role == 'main':
             keep = common | {'query_metric', 'query_database_metric', 'perform_task', 'finish_task',
                             'select_files', 'select_database_sources', 'file_catalog', 'database_sources',
@@ -76,7 +62,7 @@ class ContextPolicyMiddleware(AgentMiddleware):
                     and not getattr(self.runtime.store.settings, 'workflow_v2_enabled', False)):
                 keep.add('task')
         elif self.role == 'analyst':
-            keep = common | {'answer_metric', 'run_business_metric', 'run_business_query', 'analyze_dataset', 'authorized_files', 'profile_dataset',
+            keep = common | {'answer_metric', 'run_business_metric', 'run_business_query', 'semantic_graph', 'analyze_dataset', 'authorized_files', 'profile_dataset',
                              'search_database_schema', 'database_catalog', 'run_sql', 'run_sql_batch', 'python_inputs',
                              'run_python', 'chart_from_result', 'read_result_table', 'read_source_text', 'prepare_material', 'finish_analysis', 'answer_sql'}
             if not (self.runtime.task.file_ids or self.runtime.analyses or self.runtime.allowed_analysis_ids):
@@ -87,6 +73,9 @@ class ContextPolicyMiddleware(AgentMiddleware):
             keep.add('apply_report_edit' if (self.runtime.revision_state or self.runtime.followup_report_edit)
                      else 'create_report')
         chosen = [value for value in request.tools if tool_name(value) in keep]
+        if self.runtime.task.constraints.get('semantic_release') and self.runtime.task.database_source_ids == ['olist']:
+            chosen = [value for value in chosen if tool_name(value) not in {
+                'run_sql', 'run_sql_batch', 'answer_sql', 'query_database_metric'}]
         if self.role == 'main' and self.runtime.task.constraints.get('force_workflow'):
             chosen = [value for value in chosen if tool_name(value) not in {
                 'query_metric', 'query_database_metric', 'query_metric_batch', 'task'}]
@@ -110,12 +99,24 @@ class ContextPolicyMiddleware(AgentMiddleware):
                 thinned.append(value)
             chosen=thinned
         before, after = tool_chars(request.tools), tool_chars(chosen)
+        history_bytes = 0
+        tool_response_bytes = 0
+        for message in request.messages:
+            content = getattr(message, 'content', '')
+            serialized = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, default=str)
+            size = len(serialized.encode('utf-8'))
+            if getattr(message, 'type', '') == 'tool':
+                tool_response_bytes += size
+            else:
+                history_bytes += size
         self.runtime.event('context_payload', '已统计角色输入与工具定义', role=self.role,
             policy=mode, tool_count_before=len(request.tools), tool_count_after=len(chosen),
             tool_schema_chars_before=before, tool_schema_chars_after=after,
+            request_bytes=len(self.runtime.task.request.encode('utf-8')),
+            conversation_bytes=history_bytes, tool_response_bytes=tool_response_bytes,
             system_chars=len(str(request.system_message.content)) if request.system_message else 0,
             message_chars=sum(len(str(getattr(m, 'content', ''))) for m in request.messages),
-            units='unicode_characters_not_provider_tokens')
+            units='chars_unicode_bytes_utf8')
         if mode == 'enforce':
             request = request.override(tools=chosen)
         return handler(request)

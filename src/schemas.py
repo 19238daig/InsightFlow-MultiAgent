@@ -24,6 +24,30 @@ class MessageRequest(Record):
     base_report_id: str | None = Field(default=None, min_length=1, max_length=80)
     database_source_ids: list[str] = Field(default_factory=list, max_length=10)
     database_tables: dict[str, list[str]] = Field(default_factory=dict)
+    source_mode: Literal['auto', 'manual', 'none'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_choice_id: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None)
+
+
+class ResolvedSource(Record):
+    id: str
+    name: str
+    kind: Literal['database', 'dataset', 'document']
+    tables: list[str] = Field(default_factory=list)
+
+
+class SourceChoice(Record):
+    id: str
+    label: str
+
+
+class SourceResolution(Record):
+    mode: Literal['auto', 'manual', 'none']
+    status: Literal['selected', 'no_data', 'needs_input']
+    reason: str
+    sources: list[ResolvedSource] = Field(default_factory=list)
+    choices: list[SourceChoice] = Field(default_factory=list)
+    release_id: str | None = None
+    elapsed_ms: float = 0
 
 class TaskSpec(Record):
     session_id: str

@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "generate:api": "openapi-typescript ./openapi.json -o src/shared/api/generated.ts && prettier --write src/shared/api/generated.ts",
+    "test:live": "playwright test --config playwright.live.config.ts",
     "format": "prettier --write src tests index.html vite.config.ts playwright*.config.ts"
   },
   "engines": {

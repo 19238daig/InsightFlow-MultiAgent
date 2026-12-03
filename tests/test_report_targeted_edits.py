@@ -61,6 +61,35 @@ def _chart_marks(store, result, index=0):
     return soup.select('figure.chart-card')[index].select('[data-label]')
 
 
+@pytest.mark.parametrize(('request_text', 'edited'), [
+    ('把报告标题改为“季度经营回顾”', 'title'),
+    ('报告当中的“数据质量与局限”模块也删除', 'quality'),
+    ('删除报告中的“地区分布”章节', 'section'),
+])
+def test_direct_edits_preserve_original_and_other_components(ranked_report, request_text, edited):
+    from src.source_report import try_presentation_revision
+    store, service, analysis, base, task = ranked_report
+    before = service.read_report(task, base.report_ids[0])
+    task = task.model_copy(update=dict(request=request_text, constraints={'report_revision': {
+        'base_report_id': before['report_id'], 'base_report_hash': before['hash'], 'targets': []}}))
+    result = try_presentation_revision(task, store, lambda *_, **kw: None, lambda: False)
+    assert result['execution_mode'] == 'verified_report'
+    assert set(result['report_ids']).isdisjoint(base.report_ids)
+    store.update_task(task.task_id, status='succeeded', result=result)
+    after = service.read_report(task, result['report_ids'][0])
+    assert file_hash(store.resolve_artifact(before['report_id'])) == before['hash']
+    assert after['analysis_ids'] == [analysis.analysis_id]
+    assert after['chart_overrides'] == before['chart_overrides']
+    expected = dict(before['presentation'])
+    if edited == 'title':
+        expected['title'] = '季度经营回顾'
+    elif edited == 'quality':
+        expected['layout'] = dict(expected['layout'], include_quality_and_limitations=False)
+    else:
+        expected['sections'] = [s for s in expected['sections'] if s['heading'] != '地区分布']
+    assert after['presentation'] == expected
+
+
 def test_top15_to_top10_changes_actual_data_only_and_preserves_original(ranked_report):
     store, service, analysis, base, task = ranked_report
     old_hashes = {a.artifact_id: file_hash(store.resolve_artifact(a.artifact_id)) for a in store.list_artifacts(analysis.task_id)}

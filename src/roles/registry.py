@@ -10,7 +10,7 @@ class RoleSpec:
     tools: frozenset[str]
 
 
-_READ = {'ask_user', 'metric_catalog'}
+_READ = {'ask_user', 'metric_catalog', 'semantic_graph'}
 _SQL = {'search_database_schema', 'database_catalog', 'run_sql', 'run_sql_batch', 'run_business_metric', 'run_business_query',
         'read_result_table', 'finish_analysis', 'answer_sql'}
 _PYTHON = {'authorized_files', 'profile_dataset', 'analyze_dataset', 'read_result_table',

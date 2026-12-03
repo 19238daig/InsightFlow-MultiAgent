@@ -42,20 +42,21 @@ def _transient(exc: BaseException) -> bool:
     return any(marker in low for marker in _TRANSIENT_MARKERS)
 
 
-def _chat_openai(settings: Settings, role: str, base_url: str | None = None, api_key=None, model=None):
+def _chat_openai(settings: Settings, role: str, base_url: str | None = None, api_key=None, model=None, *, overrides=None):
     from src.roles.registry import role_spec
     prefix = role_spec(role).model_prefix
     extra = {'enable_thinking': getattr(settings, prefix + '_enable_thinking')}
     if prefix == 'analyst' and extra['enable_thinking']:
         extra['thinking_budget'] = settings.analyst_thinking_budget
     configured_model = getattr(settings, role + '_model', '') or getattr(settings, prefix + '_model')
-    return ChatOpenAI(model=model or configured_model, api_key=api_key or settings.api_key,
+    options = dict(model=model or configured_model, api_key=api_key or settings.api_key,
                       base_url=base_url or settings.base_url, use_responses_api=False,
                       max_tokens=getattr(settings, role + '_max_output_tokens', getattr(settings, prefix + '_max_output_tokens')),
                       extra_body=extra, timeout=settings.model_timeout_seconds,
                       max_retries=0, temperature=getattr(settings, prefix + '_temperature'),
                       streaming=getattr(settings, 'model_streaming_enabled', False),
                       stream_usage=True if getattr(settings, 'model_streaming_enabled', False) else None)
+    return ChatOpenAI(**{**options, **(overrides or {})})
 
 
 def _fallback_providers(settings: Settings) -> list[dict]:
@@ -163,3 +164,12 @@ def build_model(settings: Settings, role: str):
                               model=(p.get('models') or {}).get(role))
                  for p in _fallback_providers(settings)]
     return FallbackModel([primary, *fallbacks]) if fallbacks else primary
+
+
+def build_source_router(settings: Settings):
+    # One network attempt, without tools, streaming or provider fallback.
+    return _chat_openai(settings, 'main', overrides={
+        'streaming': False, 'stream_usage': False, 'max_tokens': 160,
+        'extra_body': {'enable_thinking': False}, 'temperature': 0,
+        'timeout': settings.auto_source_router_timeout_seconds,
+    })

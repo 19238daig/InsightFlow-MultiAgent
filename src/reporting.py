@@ -21,6 +21,7 @@ from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Font, PatternFill
 from PIL import Image
 from src.chart_svg import CHART_RENDERING, chart_csp, inline_svg, interaction_script
+from src.report_titles import report_content_title, usable_report_title
 
 from src.answers import identifier_tokens, unbound_numbers
 from src.text_guard import CN_NUMBER, NUMERIC_LEXEME, TOKEN
@@ -204,7 +205,10 @@ class ReportService:
                 name=chart_artifact.name, analysis_id=analysis.analysis_id,
                 edit_spec=override['spec'] if override else registered_chart_spec(self.store,cid,current),
                 table_ids=analysis.table_ids, visible=slot['visible']))
+        attachment_title = report_content_title(presentation, charts, manifest.get('sources', []), current,
+                                               request=source_task['spec']['request'])
         return dict(report_id=report_id, task_id=artifact.task_id, version=manifest['report_version'], hash=artifact.hash,
+                    attachment_title=attachment_title,
                     analysis_ids=ids, formats=manifest['formats'], presentation=presentation,
                     charts=charts, chart_overrides=overrides, component_state=component_state,
                     chart_rendering=manifest.get('chart_rendering'),
@@ -1065,8 +1069,10 @@ class ReportService:
         self.require_png = 'xlsx' in chosen and presentation_layout['include_charts']
         self.include_result_tables = presentation_layout['include_tables']
         version = datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y%m%dT%H%M%S') + '_' + new_id()
+        auto_title = not base and not literal_title and not usable_report_title(title, task.request)
         try:
-            context = self._context(task, analyses, title or '数据分析报告', narrative, version, component_state,
+            context = self._context(task, analyses, '数据分析报告' if auto_title else title or '数据分析报告',
+                narrative, version, component_state,
                 display_counts=[edit.top_n for edit in chart_edits if edit.top_n is not None])
         except NeedAnalysis as exc:
             return ReportResult(status='need_analysis', analysis_ids=[a.analysis_id for a in analyses],
@@ -1258,6 +1264,9 @@ class ReportService:
                 chart_edit_proofs.append(dict(chart_id=cid, artifact_id=override['artifact_id'], top_n=spec['top_n'],
                     title=spec['title'], source_table_id=spec['table_id'], business_queries_rerun=False))
             validate_state(self.store, task, analyses, component_state, list(chart_overrides.values()))
+            if auto_title:
+                context['title'] = self._clean(report_content_title(context, context['charts'], context['sources'],
+                                                                   analyses, request=task.request))
             integrity = self._validate_revision_scope(task, base, context, component_state, patch) if base else None
             if 'html' in chosen:
                 with span(self.store,task.task_id,'report_html',format='html'):
@@ -1322,6 +1331,13 @@ class ReportService:
             final.parent.mkdir(parents=True, exist_ok=True)
             staging.rename(final)
             with self.store.lock:
+                current_task = self.store.get_task(task.task_id)
+                if current_task.get('cancel_requested') or current_task['status'] in {'cancelled', 'interrupted'}:
+                    raise InterruptedError('报告发布前任务已取消或中断')
+                from src.semantic_graph import verify_reusable_plans
+                for analysis in analyses:
+                    if analysis.db_refs:
+                        verify_reusable_plans(self.store, analysis)
                 try:
                     for fmt in chosen:
                         registered.append(self.store.register_artifact(final / f'report.{fmt}', task.task_id, task.session_id,

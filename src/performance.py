@@ -5,11 +5,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 import re
+from threading import Lock
 import time
 from uuid import uuid4
 
 
 _PARENT: ContextVar[dict | None] = ContextVar('ds_performance_parent', default=None)
+_LOCK_WAITS = ContextVar('ds_task_lock_waits', default=None)
 _TEXT = {'tool_name', 'operation', 'source_id', 'artifact_id', 'analysis_id', 'query_id',
          'boundary', 'cache_status', 'mode', 'format', 'component', 'phase', 'model'}
 _NUMBER = {'row_count', 'column_count', 'artifact_count', 'analysis_count', 'query_count',
@@ -17,6 +19,17 @@ _NUMBER = {'row_count', 'column_count', 'artifact_count', 'analysis_count', 'que
            'catalog_requests', 'catalog_loads', 'catalog_hits', 'snapshot_checks',
            'artifact_hashes', 'input_hashes'}
 _NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_.:-]{0,95}$')
+
+
+def record_transaction_wait(process_wait, advisory_wait):
+    """Accumulate locally. Writing the event here would itself acquire a lock."""
+    sample = _LOCK_WAITS.get()
+    if sample is not None:
+        guard, totals = sample
+        with guard:
+            totals['platform_lock_attempts'] += 1
+            totals['process_lock_wait_seconds'] += process_wait
+            totals['advisory_lock_wait_seconds'] += advisory_wait
 
 
 def _fields(values):
@@ -46,6 +59,11 @@ def span(store, task_id: str, name: str, *, role: str | None = None, counters: d
     identifier = uuid4().hex
     token = _PARENT.set(dict(span_id=identifier, task_id=task_id, root=store.root.resolve()))
     started = time.perf_counter()
+    wait_token = None
+    waits = {}
+    if name == 'task.execute' and getattr(store, 'platform', None):
+        waits = dict(platform_lock_attempts=0, process_lock_wait_seconds=0.0, advisory_lock_wait_seconds=0.0)
+        wait_token = _LOCK_WAITS.set((Lock(), waits))
     status = 'ok'
     trace_id = None
     from src import tracing
@@ -65,9 +83,12 @@ def span(store, task_id: str, name: str, *, role: str | None = None, counters: d
                 otel.set(duration_seconds=round(time.perf_counter()-started, 6),
                          **_fields({**safe_fields, **(counters or {})}))
     finally:
+        if wait_token is not None:
+            _LOCK_WAITS.reset(wait_token)
         _PARENT.reset(token)
         details = dict(span_id=identifier, name=name, duration_seconds=round(time.perf_counter()-started, 6),
-                       status=status, **_fields({**safe_fields, **(counters or {})}))
+                       status=status, **{key: round(value, 6) for key, value in waits.items()},
+                       **_fields({**safe_fields, **(counters or {})}))
         if trace_id:
             details['trace_id'] = trace_id
         if parent and parent['task_id'] == task_id:

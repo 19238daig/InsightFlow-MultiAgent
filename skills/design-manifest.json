@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "installed_at": "2026-10-26",
-  "method": "skill-installer install-skill-from-github.py --ref COMMIT --dest ./skills/design --method download",
+  "method": "skill-installer install-skill-from-github.py --ref COMMIT --dest E:/DS project/skills/design --method download",
   "purpose": "Development-time UI design guidance; isolated from application analysis/report role skill roots.",
   "skills": [
     {

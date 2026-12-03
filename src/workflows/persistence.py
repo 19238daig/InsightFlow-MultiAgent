@@ -20,6 +20,7 @@ def fingerprint(runtime):
                 knowledge_versions={f['file_id']:f['hash'] for f in runtime.store.list_files(task.session_id)
                                     if f['source']=='kb'},
                 tables=task.database_tables, outputs=task.expected_outputs,
+                semantic_release=task.constraints.get('semantic_release'),
                 workspace=session.get('workspace_id', 'default'), graph=GRAPH_VERSION,
                 implementation=source_fingerprint(),
                 provider=runtime.store.settings.base_url,

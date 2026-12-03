@@ -37,10 +37,10 @@ def main():
         conn.execute(sql.SQL('REVOKE ALL ON SCHEMA olist FROM {}').format(sql.Identifier(role)))
         conn.execute('INSERT INTO ds_platform.workspaces VALUES (\'default\',\'我的工作空间\',%s) ON CONFLICT DO NOTHING',
                      (Jsonb(['olist', 'sellers_restricted']),))
-        owner = conn.execute('SELECT id FROM ds_platform.users WHERE username=\'owner\'').fetchone()
+        owner = conn.execute('SELECT id FROM ds_platform.users WHERE username=\'dell\'').fetchone()
         if owner is None:
             owner = (secrets.token_hex(16),)
-            conn.execute('INSERT INTO ds_platform.users(id,username,password_hash,platform_admin) VALUES (%s,\'owner\',%s,true)',
+            conn.execute('INSERT INTO ds_platform.users(id,username,password_hash,platform_admin) VALUES (%s,\'dell\',%s,true)',
                          (owner[0], password_hash(owner_password)))
         else:
             owner_password = None
@@ -77,7 +77,7 @@ def main():
     (runtime / 'migration-manifest.json').write_text(json.dumps(dict(imported=migrated,total=count,files=snapshot),indent=2),encoding='utf-8')
     if owner_password:
         credentials = runtime / 'local-owner-credentials.txt'
-        credentials.write_text('DS Studio local owner\nUsername: owner\nPassword: ' + owner_password +
+        credentials.write_text('DS Studio local owner\nUsername: dell\nPassword: ' + owner_password +
             '\nURL: http://127.0.0.1:8000\nDo not commit this file. Change the password after first login.\n', encoding='utf-8')
     print(f'Platform migrated: {migrated} new records; {count} total. Legacy files preserved.')
     print('Owner credentials: .runtime/project-upgrade-20261104/local-owner-credentials.txt')

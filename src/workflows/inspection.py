@@ -8,6 +8,9 @@ from .persistence import evidence
 def task_workflow(store, task_id):
     record = store.get_task(task_id)
     store.get_session(record['session_id'])
+    from src.platform_api import task_sources_visible
+    if not task_sources_visible(record):
+        raise StoreError('数据来源授权已撤销。', 403, 'source_not_granted')
     return record.get('workflow')
 
 
@@ -15,6 +18,9 @@ def task_evidence(store, task_id):
     from src.database import DatabaseService
     record = store.get_task(task_id)
     store.get_session(record['session_id'])
+    from src.platform_api import task_sources_visible
+    if not task_sources_visible(record):
+        raise StoreError('数据来源授权已撤销。', 403, 'source_not_granted')
     task = TaskSpec.model_validate(record['spec'])
     database = DatabaseService(store)
 

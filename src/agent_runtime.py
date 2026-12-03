@@ -72,6 +72,7 @@ class TaskRuntime:
         self.prior_reports: list[dict] = []
         self.analyses: list[str] = []
         self.reports: list[str] = []
+        self.rendered_from_verified_results = False
         self.retrieved_references: list[dict] = []
         self.report_analysis_ids: list[str] = []
         self.clarification: str | None = None
@@ -113,20 +114,20 @@ class TaskRuntime:
         self.data = DataService(store)
         self.database = DatabaseService(store)
         self.memory = MemoryService(store)
-        self.kb = KnowledgeService(store)
+        self.kb = KnowledgeService(store, task.file_ids if task.constraints.get('source_mode') else None)
         self.allowed_analysis_ids: list[str] = []
         for aid in task.analysis_ids:
             self.authorize_analysis(aid)
         # Exact catalog scalar queries have no conversational dependencies.
         # Avoid reauthorizing every historical snapshot for an unrelated count.
-        scalar_plan = bool(task.constraints.get('business_metric'))
-        self.prior_reports = [] if scalar_plan else _report_candidates(store, task)
+        scalar_plan = bool(task.constraints.get('business_metric') or task.constraints.get('semantic_request'))
+        self.prior_reports = [] if scalar_plan or task.constraints.get('source_mode') else _report_candidates(store, task)
         has_prior_report = bool(self.prior_reports)
         self.followup_report_edit = (has_prior_report and not _report_requested(task, None) and
                                      _report_requested(task, None, has_prior_report=True))
         # A revision may restore its latest report's source only when the user
         # has not explicitly chosen/cleared a database source this turn.
-        if (not task.database_source_ids and not task.constraints.get('database_sources_explicit') and
+        if (not task.constraints.get('source_mode') and not task.database_source_ids and not task.constraints.get('database_sources_explicit') and
                 not task.constraints.get('database_tables_explicit') and
                 _report_requested(task, None, has_prior_report=has_prior_report) and
                 _revision_language(task.request)):
@@ -151,7 +152,7 @@ class TaskRuntime:
         # Services normalizes clarification inheritance into TaskSpec. Reading
         # parent.result again would undo an explicit analysis_ids=[] override.
         # Recover only successful, same-session prior analysis references.
-        for tid in ([] if scalar_plan else store.get_session(task.session_id).get('tasks', [])[-20:]):
+        for tid in ([] if scalar_plan or task.constraints.get('source_mode') else store.get_session(task.session_id).get('tasks', [])[-20:]):
             if tid == task.task_id:
                 continue
             old = store.get_task(tid)
@@ -221,8 +222,15 @@ class TaskRuntime:
 
     def authorize_analysis(self, aid):
         analysis = self.store.get_analysis(aid, self.task.session_id)
+        if self.task.constraints.get('source_mode') and (
+                not set(analysis.input_versions) <= set(self.task.file_ids)
+                or any(ref.get('file_id') not in self.task.file_ids for ref in analysis.kb_refs if ref.get('file_id'))):
+            raise StoreError('分析证据超出本轮锁定的文件范围。', 403, 'source_access_changed')
         if analysis.status != 'completed':
             raise StoreError('Only completed analyses may be reused', 422)
+        if analysis.db_refs:
+            from src.semantic_graph import verify_reusable_plans
+            verify_reusable_plans(self.store, analysis)
         for ref in analysis.db_refs:
             self.database.authorize_snapshot(self.task, ref)
         for artifact_id in analysis.table_ids + analysis.chart_ids + analysis.script_ids:
@@ -234,7 +242,11 @@ class TaskRuntime:
     def selected(self, file_id):
         if file_id not in self.task.file_ids:
             raise StoreError('文件未获本任务选择授权，请先select_files或追问。', 422, 'file_not_selected')
-        return self.store.get_file(file_id, self.task.session_id)
+        item = self.store.get_file(file_id, self.task.session_id)
+        bound = self.task.constraints.get('bound_sources')
+        if bound and bound['files'].get(file_id) != item['hash']:
+            raise StoreError('所用文件版本已变化，请重新选择。', 409, 'source_selection_changed')
+        return item
 
     def record_retrieval(self, items):
         """Keep source-addressed observations actually returned by tools."""
@@ -258,11 +270,20 @@ class TaskRuntime:
         except Exception as exc:
             self.last_error = redact(exc, self.store)
             code = redact(getattr(exc, 'code', type(exc).__name__), self.store)[:100]
+            status = getattr(exc, 'status', None)
+            if status in {401, 403}:
+                recovery = 'refresh_authorization'
+            elif isinstance(exc, (TimeoutError, ConnectionError)) or status in {429, 502, 503, 504}:
+                recovery = 'retry_within_budget'
+            elif status in {400, 409, 422}:
+                recovery = 'correct_request'
+            else:
+                recovery = 'inspect_failure'
             self.event('tool_error', self.last_error[:1000],
                        role=getattr(self.tool_context, 'role', 'unknown'),
                        tool=getattr(self.tool_context, 'name', getattr(function, '__name__', 'tool')),
-                       code=code)
-            return {'status': 'error', 'code': code, 'message': self.last_error}
+                       code=code, recovery=recovery)
+            return {'status': 'error', 'code': code, 'message': self.last_error, 'recovery': recovery}
 
     def analysis_summary(self, analysis, *, details=False):
         summary = analysis.model_dump()
@@ -349,7 +370,7 @@ class TaskRuntime:
         self.store.resolve_artifact(rid)
         source_analyses = [self.store.get_analysis(aid, self.task.session_id)
                            for aid in (source_task.get('result') or {}).get('analysis_ids', [])]
-        if ((not self.task.database_source_ids or self._revision_auto_source_restore) and
+        if (not self.task.constraints.get('source_mode') and (not self.task.database_source_ids or self._revision_auto_source_restore) and
                 not self.task.constraints.get('database_sources_explicit') and
                 not self.task.constraints.get('database_tables_explicit')):
             sources = list(dict.fromkeys(ref['source_id'] for a in source_analyses for ref in a.db_refs))
@@ -408,12 +429,24 @@ class TaskRuntime:
             'definition': '完整只读SQL结果的列值' if snapshot['scalar_metrics'] else '完整SQL结果行数（非业务指标）',
             'sql_artifact_id': snapshot['sql_artifact_id'], 'queried_at': snapshot['queried_at']}
             for key in metrics}
+        plan = snapshot.get('semantic_plan')
+        if plan:
+            for key, definition in definitions.items():
+                definition['semantic_plan'] = {**plan, 'result_hash': snapshot['result_hash'],
+                    'source_scope_sha256': snapshot['scope_fingerprint']}
+                selected = next((item for item in plan['definitions'] if item['id'] == key), None)
+                if selected:
+                    definition.update(semantic_metric_id=key, semantic_version=selected['version'],
+                                      definition=selected['definition'], unit=selected['unit'],
+                                      definition_sha256=plan['definition_sha256'])
         findings = ([f'{key}为{value}。' for key, value in metrics.items()]
                     if snapshot['scalar_metrics'] else [])
         analysis = AnalysisResult(task_id=self.task.task_id, session_id=self.task.session_id,
             db_refs=[snapshot['db_ref']], metrics=metrics, metric_definitions=definitions,
             table_ids=[snapshot['result_artifact_id']],
             findings=findings, limitations=['数据库结果为查询时刻的完整快照，采用SQL中明示的筛选与统计口径。'])
+        if plan and plan.get('coverage', {}).get('partial'):
+            analysis.limitations.append('来源只覆盖所选区间的一部分，数值基于已有记录。')
         return self.record_analysis(self.store.save_analysis(analysis))
 
     def request_supplement(self, request: str) -> dict:
@@ -492,9 +525,15 @@ class TaskRuntime:
         for aid in ids:
             analysis = self.authorize_analysis(aid)
             definition = next(iter(analysis.metric_definitions.values()), {})
+            metrics = analysis.metrics
+            preview = metrics
+            if context_enabled(self) and len(metrics) > 12:
+                named = [key for key in metrics if key.casefold() in self.task.request.casefold()]
+                keys = list(dict.fromkeys([*named, *metrics]))[:12]
+                preview = {key: metrics[key] for key in keys}
             completed.append({'analysis_id': aid, 'file_ids': list(analysis.input_versions),
                 'database_source_ids': list(dict.fromkeys(ref['source_id'] for ref in analysis.db_refs)),
-                'metrics': analysis.metrics, 'operation': definition.get('operation'),
+                'metrics': preview, 'metric_count': len(metrics), 'operation': definition.get('operation'),
                 'group_by': definition.get('group_by'), 'aggregations': definition.get('aggregations'),
                 'table_ids': analysis.table_ids, 'chart_ids': analysis.chart_ids})
         return {'remaining_tool_calls': remaining, 'completed_analyses': completed,

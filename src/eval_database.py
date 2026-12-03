@@ -13,7 +13,7 @@ def synthetic_postgres(directory):
     directory = Path(directory).resolve()
     if directory.exists():
         raise ValueError('Evaluation database requires a new directory')
-    executable = shutil.which('initdb') or str(Path(os.environ.get('POSTGRES_BIN', '.')) / ('initdb.exe' if os.name == 'nt' else 'initdb'))
+    executable = shutil.which('initdb') or 'E:/PostgreSQL/18/bin/initdb.exe'
     binary = Path(executable).parent
     if not Path(executable).is_file():
         raise RuntimeError('PostgreSQL initdb tools are required for SQL acceptance')

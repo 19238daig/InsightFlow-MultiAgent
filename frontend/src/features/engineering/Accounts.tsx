@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Form, Input, Select, Space, Table } from 'antd';
 import { ErrorNotice, Loading } from '../../shared/ui';
+import { Feishu } from './Feishu';
+import { StudioMark } from '../../shared/StudioMark';
 import './engineering.css';
 
 type Identity = { enabled: boolean; user?: {username: string; platform_admin: boolean};
@@ -42,12 +44,17 @@ function Authenticated({children}: {children: ReactNode}) {
   }
   if (identity.isPending) return <Loading />;
   if (!identity.data?.user) return <main className="ds-login">
-    <div><h1>DS Studio</h1><p>登录数据分析工作台</p>
-      <Form layout="vertical" onFinish={values => void login(values)} initialValues={{username:'owner'}}>
-        <Form.Item name="username" label="账号" rules={[{required:true,message:'请输入账号'}]}><Input autoComplete="username" /></Form.Item>
-        <Form.Item name="password" label="密码" rules={[{required:true,message:'请输入密码'}]}><Input.Password autoComplete="current-password" /></Form.Item>
+    <div className="ds-login-aura" aria-hidden="true" />
+    <div className="ds-login-card">
+      <header className="ds-login-header">
+        <span className="ds-brand-mark"><StudioMark /></span>
+        <div><span className="ds-login-kicker">Agentic analytics</span><h1>InsightFlow MultiAgent</h1><p>登录多 Agent 数据分析工作台</p></div>
+      </header>
+      <Form layout="vertical" onFinish={values => void login(values)} initialValues={{username:'dell'}}>
+        <Form.Item name="username" label="账号" rules={[{required:true,message:'请输入账号'}]}><Input size="large" autoComplete="username" /></Form.Item>
+        <Form.Item name="password" label="密码" rules={[{required:true,message:'请输入密码'}]}><Input.Password size="large" autoComplete="current-password" /></Form.Item>
         {error && <Alert type="error" title={error.message} />}
-        <Button htmlType="submit" type="primary" block loading={busy}>登录</Button>
+        <Button htmlType="submit" type="primary" block loading={busy} style={{height: 44, borderRadius: 11}}>登录</Button>
       </Form>
       <p>首次管理员凭据保存在本机 .runtime/project-upgrade-20261104/local-owner-credentials.txt。</p>
     </div></main>;
@@ -66,7 +73,7 @@ export function AccountControl() {
   return <div className="ds-account-control">
     <label>工作空间<Select aria-label="工作空间" value={info.workspace!.id} onChange={id => void change(id)}
       options={info.workspaces?.map(w => ({value:w.id,label:w.name}))} /></label>
-    <Space><small>{info.user?.username} · {info.workspace!.role}</small><Button type="link" size="small" onClick={() => void logout()}>退出</Button></Space>
+    <Space className="ds-account-meta"><small><span className="ds-account-dot" aria-hidden="true" />{info.user?.username} · {info.workspace!.role}</small><Button type="link" size="small" onClick={() => void logout()}>退出</Button></Space>
   </div>;
 }
 export function Accounts() {
@@ -90,6 +97,7 @@ export function Accounts() {
     <h3>用户与工作空间</h3><p>会话、任务和报告按空间授权。查看者可查看已有结果；分析者可提交任务；所有者可创建成员。知识库是平台共享资料，角色记忆按工作空间隔离。</p>
     <Alert showIcon type="success" title={`当前空间：${identity.data.workspace?.name} · 角色：${identity.data.workspace?.role}`} />
     {error && <ErrorNotice error={error} />}{notice && <Alert type="success" title={notice} />}
+    <Feishu key={identity.data.workspace?.id} workspace={identity.data.workspace?.id ?? ''} admin={!!identity.data.user?.platform_admin} viewer={identity.data.workspace?.role==='viewer'} />
     <h3>修改自己的密码</h3>
     <Form layout="vertical" className="ds-account-form" onFinish={async values => {
       setError(undefined);setNotice('');

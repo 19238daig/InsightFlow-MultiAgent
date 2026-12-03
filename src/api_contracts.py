@@ -1,7 +1,7 @@
 """Public web response contracts. Legacy extension fields remain serialized."""
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
-from src.schemas import TaskSpec
+from src.schemas import SourceResolution, TaskSpec
 from src.workflows.contracts import PlanSpec, NodeResult
 
 class WorkflowNodeResponse(BaseModel):
@@ -32,12 +32,105 @@ class TelemetryResponse(OpenResponse):
     elapsed_seconds: float | None = None
     execution_seconds: float | None = None
     queue_seconds: float | None = None
+    first_progress_seconds: float | None = None
+    first_content_seconds: float | None = None
     total_tokens: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     usage_status: str = 'unavailable'
     model_calls: int = 0
     agents: list[str] = Field(default_factory=list)
+
+class ObservedLatency(OpenResponse):
+    count: int
+    p50_seconds: float | None
+    p95_seconds: float | None
+
+
+class ObservedLockWait(OpenResponse):
+    platform_lock_attempts: int
+    process_lock_wait_seconds: float
+    advisory_lock_wait_seconds: float
+
+
+class ObservedNodeWait(OpenResponse):
+    node_id: str | None
+    attempt_id: str | None
+    role: str | None
+    ready_at: str | None
+    started_at: str | None
+    seconds: float
+
+
+class ObservedDependencyNode(OpenResponse):
+    node_id: str
+    seconds: float
+
+
+class ObservedDependencyChain(OpenResponse):
+    seconds: float
+    nodes: list[ObservedDependencyNode]
+
+
+class ObservationRow(TelemetryResponse):
+    task_id: str
+    session_id: str | None = None
+    category: str
+    task_type: str
+    channel: str
+    status: str
+    route: str
+    route_reason: str | None
+    concurrency: str
+    worker_active_count: int | None
+    replay_clients: int | None
+    failure_stage: str | None
+    error_code: str | None
+    delivery_state: str | None
+    delivery_seconds: float | None
+    stage_seconds: dict[str, float]
+    checkpoint_count: int
+    cost_usd: float | None
+    cost_status: str
+    lock_wait: ObservedLockWait | None
+    node_ready_waits: list[ObservedNodeWait]
+    dependency_chain: ObservedDependencyChain | None = None
+    dependency_chain_reason: str | None = None
+
+
+class ObservationWaits(OpenResponse):
+    lock_tasks: int
+    lock_attempts: int
+    process_lock_seconds: float | None
+    advisory_lock_seconds: float | None
+    node_ready: ObservedLatency
+
+
+class ObservedPhase(OpenResponse):
+    name: str
+    calls: int
+    seconds: float
+
+
+class ObservationsResponse(OpenResponse):
+    sample_count: int
+    completed: int
+    success_count: int
+    success_latency: ObservedLatency
+    terminal_latency: ObservedLatency
+    p50_seconds: float | None
+    p95_seconds: float | None
+    statuses: dict[str, int]
+    model_attempts: int
+    reported_calls: int
+    usage_coverage: float | None
+    deterministic_count: int
+    filters: dict[str, list[str]]
+    waits: ObservationWaits
+    phases: list[ObservedPhase]
+    items: list[ObservationRow]
+    scope: str
+
 
 class MessageResponse(OpenResponse):
     message_id: str
@@ -66,6 +159,7 @@ class ReportVersionResponse(OpenResponse):
     artifacts: list[ArtifactResponse] = Field(default_factory=list)
 
 class QuestionLogResponse(OpenResponse):
+    source_resolution: SourceResolution | None = None
     task_id: str
     question: str
     status: str
@@ -73,6 +167,7 @@ class QuestionLogResponse(OpenResponse):
     telemetry: TelemetryResponse
 
 class SessionResponse(OpenResponse):
+    channel: str | None = None
     session_id: str
     title: str
     created_at: str
@@ -104,6 +199,7 @@ class TaskResponse(OpenResponse):
     result: TaskResultResponse | None = None
     telemetry: TelemetryResponse | None = None
     workflow: WorkflowResponse | None = None
+    source_resolution: SourceResolution | None = None
 
 class AcceptedTaskResponse(OpenResponse):
     task_id: str

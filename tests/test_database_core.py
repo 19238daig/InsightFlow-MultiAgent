@@ -5,7 +5,6 @@ The cluster never uses the user's running database or connection credentials.
 from __future__ import annotations
 
 import copy
-import os
 import csv
 import shutil
 import socket
@@ -77,9 +76,8 @@ def test_policy_rejects_mutation_scope_escape_and_parameters(sql, params):
 @pytest.fixture(scope='session')
 def isolated_postgres():
     """Start and remove a private loopback cluster using installed PG18 tools."""
-    executable = shutil.which('initdb') or str(Path(os.environ.get('POSTGRES_BIN', '.')) / ('initdb.exe' if os.name == 'nt' else 'initdb'))
-    binary = Path(executable).parent
-    if not Path(executable).is_file():
+    binary = Path('E:/PostgreSQL/18/bin')
+    if not (binary / 'initdb.exe').is_file():
         pytest.skip('Native PG18 tools unavailable for isolated integration checks')
     base = (ROOT / '.runtime').resolve()
     directory = base / ('database_test_' + uuid4().hex)
@@ -91,10 +89,10 @@ def isolated_postgres():
         port = reserve.getsockname()[1]
     running = False
     try:
-        initialized = subprocess.run([str(binary / 'initdb'), '-D', str(data), '-U', 'test_admin',
+        initialized = subprocess.run([str(binary / 'initdb.exe'), '-D', str(data), '-U', 'test_admin',
             '-A', 'trust', '--encoding=UTF8', '--locale=C'], capture_output=True, timeout=90)
         assert initialized.returncode == 0, 'Private PostgreSQL initdb failed'
-        started = subprocess.run([str(binary / 'pg_ctl'), '-D', str(data), '-l', str(directory / 'server.log'),
+        started = subprocess.run([str(binary / 'pg_ctl.exe'), '-D', str(data), '-l', str(directory / 'server.log'),
             '-o', f'-h 127.0.0.1 -p {port} -F', '-w', 'start'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
         assert started.returncode == 0, 'Private PostgreSQL startup failed'
@@ -124,7 +122,7 @@ def isolated_postgres():
         yield config
     finally:
         if running or (data / 'postmaster.pid').exists():
-            stopped = subprocess.run([str(binary / 'pg_ctl'), '-D', str(data), '-m', 'immediate', '-w', 'stop'],
+            stopped = subprocess.run([str(binary / 'pg_ctl.exe'), '-D', str(data), '-m', 'immediate', '-w', 'stop'],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
             assert stopped.returncode == 0, 'Private PostgreSQL stop failed; cluster retained'
         # Only this fixture's unique, absolute workspace path can be removed.

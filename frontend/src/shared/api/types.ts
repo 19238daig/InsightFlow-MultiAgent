@@ -2,6 +2,7 @@ import type { components } from './generated';
 export type Session = components['schemas']['SessionResponse'];
 export type SessionMessage = components['schemas']['MessageResponse'];
 export type Task = components['schemas']['TaskResponse'];
+export type SourceResolution = components['schemas']['SourceResolution'];
 export type Telemetry = components['schemas']['TelemetryResponse'];
 export type Artifact = components['schemas']['ArtifactResponse'];
 export type DatabasePreview = components['schemas']['DatabasePreviewResponse'];

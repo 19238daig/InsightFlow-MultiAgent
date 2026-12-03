@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Alert, Button, Collapse, Select, Table, Tag } from 'antd';
-import { DownloadOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { api } from '../../shared/api/client';
 import type { Dataset, EventRecord, Session, Task } from '../../shared/api/types';
 import { terminal } from '../../shared/api/types';
-import { useUI, emptyDraft } from '../../shared/state';
+import { useUI, emptyDraft, draftSourceMode } from '../../shared/state';
 import { WorkflowDetails } from './WorkflowDetails';
+import { CancelTaskButton } from './CancelTaskButton';
+import { SemanticEvidence } from './SemanticEvidence';
 import {
   Blank,
   date,
@@ -110,19 +112,6 @@ export function TaskInspector({
   const [busy, setBusy] = useState(false),
     [logOpen, setLogOpen] = useState(false);
   const sources = useQuery({ queryKey: ['sources'], queryFn: ({ signal }) => api.sources(signal) });
-  async function cancel() {
-    if (!task) return;
-    setBusy(true);
-    try {
-      await api.cancel(task.task_id);
-      void message.info('取消请求已受理，正在等待任务确认。');
-      await query.invalidateQueries({ queryKey: ['task', task.task_id] });
-    } catch (e) {
-      void message.error(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   async function retry() {
     if (!task) return;
     setBusy(true);
@@ -178,16 +167,8 @@ export function TaskInspector({
             )}
           </p>
           {task.error && <ErrorNotice error={task.error} />}
-          {active && (
-            <Button
-              block
-              aria-label="取消任务"
-              icon={<StopOutlined />}
-              loading={busy}
-              onClick={cancel}
-            >
-              取消任务
-            </Button>
+          {['queued', 'running'].includes(task.status) && (
+            <CancelTaskButton taskId={task.task_id} sessionId={sid} requested={task.cancel_requested === true} block />
           )}
           {['failed', 'interrupted', 'cancelled'].includes(task.status) && (
             <Button block icon={<ReloadOutlined />} loading={busy} onClick={retry}>
@@ -196,7 +177,46 @@ export function TaskInspector({
           )}
           <section className="ds-source-snapshot">
             <h4>本任务已使用的来源</h4>
-            {!task.spec.file_ids?.length && !task.spec.database_source_ids?.length ? (
+            {task.source_resolution ? (
+              <>
+                <p className="ds-hint">{{
+                  auto: '自动选择', manual: '手动限定', none: '不用数据',
+                }[task.source_resolution.mode]} · {{
+                  selected: '已锁定', no_data: '无数据读取', needs_input: '待确认',
+                }[task.source_resolution.status]}</p>
+                <p className="ds-hint">{({
+                  approved_metric: '问题与指标目录唯一匹配',
+                  approved_report: '问题匹配已定义的排名口径',
+                  regional_review: '按客户州核对商品成交额、支付额及运费',
+                  file_domain: '匹配到文件指标与对应生效日期的制度',
+                  approved_domain: '匹配已定义的业务指标',
+                  wine_metric: '问题与葡萄酒样本口径匹配',
+                  inherited_evidence: '沿用已验证的分析或报告证据',
+                  explicit_scope: '使用你限定的范围',
+                  named_file: '问题中明确指定了文件',
+                  indexed_document: '匹配相关知识文档',
+                  named_database: '问题中明确指定了数据库',
+                  data_and_document: '分别绑定计算数据和参考文档',
+                  catalog_model: '从已授权候选中选出相关资料',
+                  catalog_match: '问题与来源目录中的业务字段或表说明匹配',
+                  session_upload: '问题指向本会话上传的文件',
+                  ambiguous_metric: '需要明确指标口径',
+                  ambiguous_file: '需要确认文件版本',
+                  ambiguous_candidates: '需要确认候选来源',
+                  no_data_mode: '本轮不读取数据',
+                } as Record<string, string>)[task.source_resolution.reason]}</p>
+                {task.source_resolution.sources?.map(source => (
+                  <p key={source.id}>
+                    <Tag>{source.kind === 'database' ? '数据库' : source.kind === 'document' ? '规则文档' : '数据文件'}</Tag>
+                    {source.name}
+                    {!!source.tables?.length && <small>{source.tables.join('、')}</small>}
+                  </p>
+                ))}
+                {task.source_resolution.release_id && <small>认证口径 {task.source_resolution.release_id}</small>}
+              </>
+            ) : task.stage === 'source_selection' ? (
+              <p role="status">正在识别来源…</p>
+            ) : !task.spec.file_ids?.length && !task.spec.database_source_ids?.length ? (
               <p className="ds-hint">本轮未选择数据来源。</p>
             ) : (
               <>
@@ -221,6 +241,8 @@ export function TaskInspector({
             )}
           </section>
           {task.workflow && <WorkflowDetails workflow={task.workflow} taskId={task.task_id} />}
+          {task.status === 'succeeded' && (task.spec.database_source_ids?.includes('olist') || !!task.spec.file_ids?.length) &&
+            <SemanticEvidence key={task.task_id} taskId={task.task_id} />}
           <Collapse
             ghost
             items={[
@@ -279,7 +301,7 @@ export function TaskInspector({
             label: '下次提问的数据',
             children: (
               <div className="ds-hint">
-                <p>
+                {draftSourceMode(draft) === 'manual' ? <><p>
                   {draft.fileIds.length} 份文件 · {draft.sourceIds?.length ?? 0} 个数据库来源
                 </p>
                 {draft.fileIds.map((id) => (
@@ -288,7 +310,7 @@ export function TaskInspector({
                 {draft.sourceIds?.map((id) => (
                   <p key={id}>{id}</p>
                 ))}
-                <p>此选择仅影响下次提交，不改变上方任务快照。</p>
+                </> : <p>{draftSourceMode(draft) === 'none' ? '本次不用数据。' : '发送问题后，助手将自动选择来源。'}</p>}
               </div>
             ),
           },
@@ -306,12 +328,14 @@ export function ActivityPage({
 }) {
   const [filter, setFilter] = useState('all');
   const logs = session.question_logs ?? [];
+  const count = (value: string) =>
+    value === 'all' ? logs.length : logs.filter((l) => l.status === value).length;
   return (
     <div className="ds-page-content">
       <div className="ds-page-heading">
         <div>
           <h2>提问日志</h2>
-          <p>每次请求独立记录，响应时间包含排队与执行。</p>
+          <p>每次请求独立记录，响应时间包含排队与执行。点击问题可回看当时的来源与证据。</p>
         </div>
         <Select
           aria-label="筛选任务状态"
@@ -319,7 +343,7 @@ export function ActivityPage({
           onChange={setFilter}
           options={['all', 'succeeded', 'running', 'failed', 'waiting_user'].map((value) => ({
             value,
-            label:
+            label: `${
               value === 'all'
                 ? '全部状态'
                 : (
@@ -329,7 +353,8 @@ export function ActivityPage({
                       failed: '失败',
                       waiting_user: '待补充',
                     } as Record<string, string>
-                  )[value],
+                  )[value]
+            } · ${count(value)}`,
           }))}
         />
       </div>
@@ -340,7 +365,7 @@ export function ActivityPage({
           .filter((l) => filter === 'all' || l.status === filter)
           .slice()
           .reverse()}
-        pagination={{ pageSize: 20 }}
+        pagination={{ pageSize: 20, size: 'small', showSizeChanger: false }}
         scroll={{ x: 760 }}
         columns={[
           {

@@ -18,8 +18,8 @@ from src.schemas import MessageRequest, TaskSpec, utcnow
 from src.services import Services
 from src.storage import Store, StoreError, identifier
 from src.telemetry import summarize_task
-from src.report_catalog import list_report_versions
-from src.api_contracts import (SessionResponse, SessionListResponse, TaskResponse,
+from src.report_catalog import delivered_report_files, list_report_versions
+from src.api_contracts import (ObservationsResponse, SessionResponse, SessionListResponse, TaskResponse,
     AcceptedTaskResponse, ArtifactListResponse, FileListResponse, EventPageResponse, DatabasePreviewResponse)
 
 
@@ -112,8 +112,16 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
         return error(request, 422, 'validation_error', 'Invalid request parameters', details)
 
     prefix = '/api/v1'
-    from src.platform_api import register_platform
+    from src.platform_api import register_platform, task_sources_visible
     register_platform(application, store)
+    from src.channels.feishu.api import register as register_feishu
+    register_feishu(application, store)
+    from src.task_reviews import register_reviews
+    register_reviews(application, store, prefix)
+    from src.semantic_api import register_semantics
+    register_semantics(application, store, services, prefix)
+    from src.memory_api import register_memory
+    register_memory(application, store, prefix)
 
     @application.get(prefix + '/engineering/capabilities')
     def capabilities():
@@ -122,12 +130,14 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
 
     @application.get(prefix + '/engineering/metrics')
     def business_metrics(query: str = ''):
-        from src.semantic import catalog
-        return {'items': catalog(query)}
+        from src.semantic_api import visible_metrics
+        return {'items': visible_metrics(store, query)}
 
     @application.post(prefix + '/sessions/{session_id}/metrics/query', status_code=202)
     def query_business_metric(session_id: str, request: BusinessMetricRequest):
         from src.semantic import compile_metric
+        from src.semantic_catalog import require_source
+        require_source(request.source_id)
         compiled = compile_metric(request.metric_id, request.start_date, request.end_date)
         sources, tables, _ = services.database_selection([request.source_id],
             {request.source_id: compiled['metric']['tables']})
@@ -137,13 +147,15 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
                 intent='business_metric', database_source_ids=sources, database_tables=tables,
                 constraints={'business_metric': request.model_dump(), 'database_sources_explicit': True,
                              'database_tables_explicit': True})
-            task = store.create_task(spec, kind='business_metric')
+            task = store.create_task(spec, kind='business_metric', channel='workbench', task_type='metric')
             return dict(task_id=task['task_id'], status=task['status'])
 
-    @application.get(prefix + '/engineering/observations')
-    def observations():
+    @application.get(prefix + '/engineering/observations', response_model=ObservationsResponse)
+    def observations(task_type: str | None = None, route: str | None = None, channel: str | None = None,
+                     status: str | None = None, concurrency: str | None = None):
         from src.engineering import task_observations
-        return task_observations(store)
+        return task_observations(store, task_type=task_type, route=route, channel=channel,
+                                 status=status, concurrency=concurrency)
 
     @application.get(prefix + '/ready')
     def ready():
@@ -219,6 +231,8 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
         items = store.list_sessions()
         if summary:
             items = [{k:v for k,v in item.items() if k not in {'messages','tasks'}} for item in items]
+        elif store.platform:
+            items = [session_payload(item['session_id']) for item in items]
         return {'items': items}
 
     def session_payload(session_id: str) -> dict:
@@ -226,15 +240,27 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
             record = store.get_session(session_id)
             logs = []
             tasks = []
+            hidden = set()
             for tid in record.get('tasks', []):
                 item = store.get_task(tid)
+                if not task_sources_visible(item):
+                    hidden.add(tid)
+                    continue
                 tasks.append(item)
-                if item.get('kind', 'message') == 'message':
+                if item.get('kind', 'message') in {'message', 'semantic_query'}:
                     logs.append(dict(task_id=tid, question=item['spec']['request'],
                                      status=item['status'], created_at=item['created_at'],
+                                     source_resolution=item.get('source_resolution'),
                                      telemetry=summarize_task(item, store.list_events(tid), settings=store.settings)))
             visible_tasks = [item['task_id'] for item in tasks if item.get('kind') != 'database_preview']
-            return dict(record, tasks=visible_tasks, question_logs=logs, report_versions=list_report_versions(store, session_id, tasks))
+            messages = [
+                dict(message, content='此任务使用的数据来源已不在当前授权范围内。', task_id=None)
+                if message.get('task_id') in hidden and message['role'] == 'assistant'
+                else dict(message, task_id=None) if message.get('task_id') in hidden else message
+                for message in record.get('messages', [])
+            ]
+            return dict(record, messages=messages, tasks=visible_tasks, question_logs=logs,
+                        report_versions=list_report_versions(store, session_id, tasks))
 
     @application.get(prefix + '/sessions/{session_id}', response_model=SessionResponse)
     def session(session_id: str):
@@ -308,9 +334,33 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
     def task(task_id: str):
         with store.lock:
             record = store.get_task(task_id)
-            return dict(record, telemetry=summarize_task(record, store.list_events(task_id), settings=store.settings))
+            if record['spec'].get('constraints', {}).get('source_mode'):
+                private = {'source_actor_id', 'source_options', 'source_retry_selection', 'bound_sources'}
+                spec = {**record['spec'], 'constraints': {key: value for key, value in
+                        record['spec']['constraints'].items() if key not in private}}
+                record = {**record, 'spec': spec}
+            from src.task_stream import stream_times
+            return dict(record, telemetry=summarize_task(record, store.list_events(task_id), settings=store.settings,
+                                                        stream_times=stream_times(store,record)))
 
     from src.api_contracts import WorkflowResponse
+
+    @application.post(prefix+'/sessions/{session_id}/after-sales-example')
+    def after_sales_example(session_id: str):
+        from src.file_domains import load_trial_files
+        return load_trial_files(store,session_id)
+
+    @application.get(prefix+'/tasks/{task_id}/policy-clause')
+    def policy_clause(task_id: str):
+        from fastapi.responses import PlainTextResponse
+        from src.file_domains import clause_for_task
+        record=store.get_task(task_id)
+        task=TaskSpec.model_validate(record['spec'])
+        binding=task.constraints.get('file_domain')
+        if not binding or record['status']!='succeeded':
+            raise StoreError('没有已交付的制度引用。',404,'policy_not_found')
+        _,policy=clause_for_task(store,task,binding)
+        return PlainTextResponse(policy['filename']+'\n'+policy['clause'],headers={'Cache-Control':'no-store'})
 
     @application.get(prefix + '/tasks/{task_id}/workflow', response_model=WorkflowResponse | None)
     def task_workflow(task_id: str):
@@ -433,7 +483,10 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
     def artifacts(task_id: str):
         task = store.get_task(task_id)
         deliverable = task['status'] in {'succeeded', 'waiting_user'}
-        return {'items': [dict(**a.model_dump(), downloadable=deliverable) for a in store.list_artifacts(task_id)]}
+        items = store.list_artifacts(task_id)
+        public_reports = delivered_report_files(task, items)
+        return {'items': [dict(**a.model_dump(), downloadable=deliverable) for a in items
+                          if a.kind not in {'report', 'report_manifest'} or a.artifact_id in public_reports]}
 
     @application.get(prefix + '/artifacts/{artifact_id}/download')
     def download(artifact_id: str):
@@ -441,6 +494,17 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
         task = store.get_task(artifact.task_id)
         if task['status'] not in {'succeeded', 'waiting_user'}:
             raise StoreError('Artifacts from unfinished or unsuccessful tasks are not available for download', 409, 'incomplete_artifact')
+        if artifact.kind in {'report', 'report_manifest'}:
+            from src.reporting import ReportService
+            report_id = artifact_id
+            if artifact.kind == 'report_manifest':
+                report_id = delivered_report_files(task, store.list_artifacts(task['task_id'])).get(artifact_id)
+                if not report_id:
+                    raise StoreError('该清单所属的报告版本尚未交付。', 409, 'incomplete_artifact')
+            ReportService(store).read_report(TaskSpec.model_validate(task['spec']), report_id)
+        if artifact.kind != 'report' and task['spec'].get('database_source_ids'):
+            from src.semantic_graph import authorize_derived_artifact
+            authorize_derived_artifact(store, task, artifact)
         from src.chart_svg import chart_csp
         csp = ('sandbox allow-scripts; ' + chart_csp() if artifact.kind == 'report' and artifact.mime_type == 'text/html'
                else "sandbox; default-src 'none'")
