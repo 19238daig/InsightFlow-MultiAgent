@@ -1,12 +1,12 @@
-# DS Studio
+# InsightFlow MultiAgent
 
-[![CI](https://github.com/19238daig/DS-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/19238daig/DS-Studio/actions/workflows/ci.yml)
+[![CI](https://github.com/19238daig/InsightFlow-MultiAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/19238daig/InsightFlow-MultiAgent/actions/workflows/ci.yml)
 
-DS Studio 是一个基于 **React、FastAPI 和 Deep Agents** 的数据分析工作台。用户可以从网页或飞书提问，分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，并把结果生成为可追溯、可修订的 HTML 或 Excel 报告。
+InsightFlow MultiAgent 是一个基于 **React、FastAPI 和 Deep Agents** 的数据分析工作台。用户可以从网页或飞书提问，分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，并把结果生成为可追溯、可修订的 HTML 或 Excel 报告。
 
 > 仓库包含代码、配置模板、合成评测汇总和技能参考，不包含私人密钥、业务数据或运行账本。独立演示可通过脚本生成合成数据；交互式模型分析需要配置自己的模型服务。
 
-![DS Studio](docs/screenshots/workbench-chat.png)
+![数据分析工作台运行截图](docs/screenshots/workbench-chat.png)
 
 ## 阅读导航
 
@@ -85,8 +85,8 @@ flowchart LR
 ## 快速开始（Windows PowerShell）
 
 ```powershell
-git clone https://github.com/19238daig/DS-Studio.git
-cd DS-Studio
+git clone https://github.com/19238daig/InsightFlow-MultiAgent.git
+cd InsightFlow-MultiAgent
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock
 .\.venv\Scripts\python.exe -m pip check

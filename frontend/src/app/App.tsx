@@ -353,7 +353,7 @@ function Workbench() {
           <StudioMark />
         </span>
         <div className={styles.brandText}>
-          <strong>DS Studio</strong>
+          <strong>InsightFlow MultiAgent</strong>
           <small>Agentic analytics</small>
         </div>
       </div>

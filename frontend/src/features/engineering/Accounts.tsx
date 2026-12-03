@@ -48,7 +48,7 @@ function Authenticated({children}: {children: ReactNode}) {
     <div className="ds-login-card">
       <header className="ds-login-header">
         <span className="ds-brand-mark"><StudioMark /></span>
-        <div><span className="ds-login-kicker">Agentic analytics</span><h1>DS Studio</h1><p>登录多 Agent 数据分析工作台</p></div>
+        <div><span className="ds-login-kicker">Agentic analytics</span><h1>InsightFlow MultiAgent</h1><p>登录多 Agent 数据分析工作台</p></div>
       </header>
       <Form layout="vertical" onFinish={values => void login(values)} initialValues={{username:'dell'}}>
         <Form.Item name="username" label="账号" rules={[{required:true,message:'请输入账号'}]}><Input size="large" autoComplete="username" /></Form.Item>

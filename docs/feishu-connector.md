@@ -1,4 +1,4 @@
-# 在飞书使用 DS Studio
+# 在飞书使用 InsightFlow MultiAgent
 
 网页入口为 **工程中心 → 用户与空间 → 飞书机器人**。飞书连接器默认关闭，工作台可独立运行。本地验收使用合成消息、临时 PostgreSQL 库及模拟飞书投递端，无需应用密钥或付费模型。
 
@@ -21,7 +21,7 @@ npm.cmd run test:e2e -- feishu.spec.ts
 
 ## 接入自己的企业自建应用
 
-1. 确保 DS Studio 的 PostgreSQL 平台账号、Worker 和试点工作空间自动选源已经启用。渠道收发、幂等和绑定记录复用平台元数据表 `ds_platform.records`，使用独立键前缀 `channels/feishu/`。既有平台库无需执行新迁移。
+1. 确保工作台的 PostgreSQL 平台账号、Worker 和试点工作空间自动选源已经启用。渠道收发、幂等和绑定记录复用平台元数据表 `ds_platform.records`，使用独立键前缀 `channels/feishu/`。既有平台库无需执行新迁移。
 2. 项目根目录执行以下命令，创建仅在本机使用的配置。将 `FEISHU_ENABLED` 改为 `true`，填写该应用的 App ID、App Secret 和允许的 tenant key。可选群 ID 填到 `FEISHU_ALLOWED_CHAT_IDS`；留空时只接收单聊。密钥由连接器读取。
 
    ```powershell
