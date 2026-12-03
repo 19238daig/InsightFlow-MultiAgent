@@ -233,6 +233,18 @@ def run_case(store, case, global_budget, variant, oracle, timeout):
         telemetry=summarize_task(store.get_task(task.task_id),store.list_events(task.task_id),settings=store.settings))
 
 
+def comparison_jobs(cases, variants, repetitions, *, paired=False):
+    rng = random.Random(20261114)
+    if not paired:
+        jobs = [(r, case, variant) for r in range(repetitions) for case in cases for variant in variants]
+        rng.shuffle(jobs)
+        return jobs
+    pairs = [(r, case) for r in range(repetitions) for case in cases]
+    rng.shuffle(pairs)
+    return [(r, case, variant) for index, (r, case) in enumerate(pairs)
+            for variant in (variants if index % 2 == 0 else list(reversed(variants)))]
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live',action='store_true')
@@ -240,6 +252,7 @@ def main():
     parser.add_argument('--only',default='metric-positive-sum,sql-gmv-1,file-positive-dispersion,rag-0,report-0,clarify-0')
     parser.add_argument('--variants',default='legacy,five,seven')
     parser.add_argument('--repetitions',type=int,default=1)
+    parser.add_argument('--paired-order', action='store_true', help='Run each case across variants consecutively and alternate variant order.')
     parser.add_argument('--max-total-tokens',type=int,default=2000000)
     parser.add_argument('--initial-used-tokens',type=int,default=0)
     parser.add_argument('--timeout',type=int,default=300)
@@ -251,11 +264,14 @@ def main():
         print(f'Validated {len(cases)} synthetic cases. No model calls.')
         return
     variants=args.variants.split(',')
-    if not set(variants)<={'legacy','five','seven'} or not 1<=args.repetitions<=3 or not 0<=args.initial_used_tokens<args.max_total_tokens:
+    if len(set(variants)) != len(variants) or not set(variants)<={'legacy','five','seven'} or not 1<=args.repetitions<=3 or not 0<=args.initial_used_tokens<args.max_total_tokens:
         parser.error('Invalid variants, repetitions or shared budget')
     selected=set(args.only.split(',')) if args.only else {c['id'] for c in cases}
     cases=[c for c in cases if c['id'] in selected]
+    if selected - {case['id'] for case in cases}:
+        parser.error('Unknown case IDs: ' + ', '.join(sorted(selected - {case['id'] for case in cases})))
     if not cases: parser.error('No matching cases')
+    jobs = comparison_jobs(cases, variants, args.repetitions, paired=args.paired_order)
     root=ROOT/'.runtime'/'full-evaluations'/new_id()
     root.mkdir(parents=True)
     source=get_settings()
@@ -277,6 +293,8 @@ def main():
             report_temperature=source.report_temperature,analyst_enable_thinking=False,
             main_enable_thinking=source.main_enable_thinking,report_enable_thinking=source.report_enable_thinking),
         scope='live_synthetic_business',case_ids=[c['id'] for c in cases],variants=variants,
+        execution_order='paired_alternating' if args.paired_order else 'seeded_shuffle',
+        planned_order=[dict(repetition=r, case_id=case['id'], variant=variant) for r, case, variant in jobs],
         total_token_cap=args.max_total_tokens,initial_used_tokens=args.initial_used_tokens,
         repetitions=args.repetitions,all_cases=len(business_cases())+1,prices='provider_overrides_or_unknown')
     (root/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
@@ -284,8 +302,6 @@ def main():
     database=synthetic_postgres(root/'postgres') if any(c.get('sql') for c in cases) else nullcontext(({'db_enabled':False},None))
     rows=[]
     with database as (db_config,oracle):
-        jobs=[(r,c,v) for r in range(args.repetitions) for c in cases for v in variants]
-        random.Random(20261114).shuffle(jobs)
         stop_reason = None
         for r,case,variant in jobs:
             if (root/'STOP').exists():

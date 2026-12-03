@@ -15,6 +15,7 @@ InsightFlow 基于 **React、FastAPI 和 Deep Agents**，支持对 CSV、Excel�
 - [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书智能体机器人](#飞书机器人)
 - [Agent 框架与工作流编排](#agent-框架与工作流编排) · [架构与任务流程](#架构与任务流程) · [PostgreSQL](#可选-postgresql) · [评测与可观测性](#评测与可观测性)
 - [故障排查](#故障排查) · [开发与测试](#开发与安全) · [独立演示与源码交付](#本地交付包)
+- [可复现评测与飞书演示](docs/portfolio-demo.md)
 
 ## 功能
 

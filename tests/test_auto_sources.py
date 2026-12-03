@@ -97,6 +97,7 @@ def test_source_selection_resolves_only_scoped_database_and_preserves_report(gov
         return [mark.get('data-label', '') for mark in marks]
 
     store = app.state.store
+    store.settings.report_direct_edits_workspaces = 'pilot'
     with TestClient(app) as client, TestClient(app) as outsider:
         assert client.post('/api/v1/auth/login', json={'username': 'admin', 'password': password}).is_success
         assert outsider.post('/api/v1/auth/login', json={'username': 'outsider', 'password': password}).is_success

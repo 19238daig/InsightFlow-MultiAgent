@@ -1,0 +1,37 @@
+{
+  "version": "portfolio-v1",
+  "data": "synthetic",
+  "cases": [
+    {"id": "source-history", "group": "source", "mode": "deterministic", "test": "tests/test_auto_sources.py::test_auto_report_binds_immediately_preceding_result_in_same_session"},
+    {"id": "source-file", "group": "source", "mode": "deterministic", "test": "tests/test_auto_sources.py::test_file_autoselect_respects_mode_and_file_snapshot"},
+    {"id": "source-confirm", "group": "source", "mode": "deterministic", "test": "tests/test_auto_sources.py::test_similar_catalog_candidates_ask_and_named_document_stays_scoped"},
+    {"id": "source-document", "group": "source", "mode": "deterministic", "test": "tests/test_auto_sources.py::test_question_selects_session_or_kb_by_topic_with_no_picker"},
+    {"id": "source-catalog", "group": "source", "mode": "postgres", "test": "tests/test_auto_sources.py::test_open_database_question_discovers_authorized_catalog"},
+    {"id": "source-report-scope", "group": "source", "mode": "postgres", "test": "tests/test_auto_sources.py::test_source_selection_resolves_only_scoped_database_and_preserves_report"},
+    {"id": "sql-compiled-scope", "group": "sql", "mode": "deterministic", "test": "tests/test_semantic_query.py::test_compiled_query_is_readonly_and_enforces_all_filters"},
+    {"id": "sql-mixed-grains", "group": "sql", "mode": "postgres", "test": "tests/test_semantic_query.py::test_real_sql_preaggregation_prevents_payment_item_fanout"},
+    {"id": "sql-yoy-oracle", "group": "sql", "mode": "postgres", "test": "tests/test_semantic_comparison.py::test_yoy_uses_period_union_and_independent_totals"},
+    {"id": "sql-yoy-release", "group": "sql", "mode": "postgres", "test": "tests/test_semantic_comparison.py::test_typed_and_chat_queries_share_comparison_and_immutable_report"},
+    {"id": "sql-release-trace", "group": "sql", "mode": "postgres", "test": "tests/test_semantic_governance.py::test_publish_pin_deny_and_deliver"},
+    {"id": "sql-workflow-evidence", "group": "sql", "mode": "scripted_model", "test": "tests/test_workflow_execution.py::test_real_five_role_path_uses_registered_tools_and_verification"},
+    {"id": "report-targeted-section", "group": "report", "mode": "deterministic", "test": "tests/test_report_revision.py::test_remove_metrics_really_changes_both_formats_and_preserves_everything_else"},
+    {"id": "report-title-inheritance", "group": "report", "mode": "deterministic", "test": "tests/test_report_revision.py::test_later_title_edit_inherits_removal_and_restore_is_explicit"},
+    {"id": "report-invalid-layout", "group": "report", "mode": "deterministic", "test": "tests/test_report_revision.py::test_invalid_layout_never_silently_defaults_to_original"},
+    {"id": "report-noop", "group": "report", "mode": "deterministic", "test": "tests/test_report_revision.py::test_noop_revision_does_not_publish_timestamp_only_new_file"},
+    {"id": "report-content-title", "group": "report", "mode": "deterministic", "test": "tests/test_report_versions.py::test_report_title_uses_content_and_legacy_attachment_skips_command"},
+    {"id": "report-access-scope", "group": "report", "mode": "deterministic", "test": "tests/test_report_revision.py::test_revision_base_does_not_bypass_provenance[other_session]"},
+    {"id": "feishu-card", "group": "feishu", "mode": "simulated_feishu", "test": "tests/test_feishu.py::test_report_card_puts_download_before_wrapping_followups"},
+    {"id": "feishu-menu", "group": "feishu", "mode": "simulated_feishu", "test": "tests/test_feishu.py::test_native_menu_routes_actions_shown_on_the_grouped_card"},
+    {"id": "feishu-ingress", "group": "feishu", "mode": "simulated_feishu", "test": "tests/test_feishu.py::test_ingress_rules_and_sdk_envelope"},
+    {"id": "feishu-file-name", "group": "feishu", "mode": "simulated_feishu", "test": "tests/test_feishu.py::test_attachment_name_preserves_content_title_and_format"},
+    {"id": "feishu-transport", "group": "feishu", "mode": "simulated_feishu", "test": "tests/test_feishu_transport.py::test_platform_requests_stream_limits_and_reply_idempotency"},
+    {"id": "feishu-olist-end-to-end", "group": "feishu", "mode": "postgres_simulated_feishu", "test": "tests/test_portfolio_demo.py::test_olist_report_revision_and_attachment_delivery"}
+  ],
+  "live_cases": [
+    "sql-gmv-1", "sql-payments-2", "sql-customers-3",
+    "rag-0", "rag-4", "clarify-1",
+    "report-0", "report-3", "regional-policy-sql-report",
+    "report-5", "report-7", "report-9"
+  ],
+  "live_variants": ["legacy", "seven"]
+}

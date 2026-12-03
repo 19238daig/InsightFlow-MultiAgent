@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import os
 import shutil
 import socket
 import subprocess
@@ -76,8 +77,12 @@ def test_policy_rejects_mutation_scope_escape_and_parameters(sql, params):
 @pytest.fixture(scope='session')
 def isolated_postgres():
     """Start and remove a private loopback cluster using installed PG18 tools."""
-    binary = Path('E:/PostgreSQL/18/bin')
-    if not (binary / 'initdb.exe').is_file():
+    suffix = '.exe' if os.name == 'nt' else ''
+    configured = os.environ.get('POSTGRES_BIN')
+    discovered = shutil.which('initdb')
+    binary = Path(configured or (Path(discovered).parent if discovered else 'E:/PostgreSQL/18/bin'))
+    initdb, pg_ctl = (binary / (name + suffix) for name in ('initdb', 'pg_ctl'))
+    if not (initdb.is_file() and pg_ctl.is_file()):
         pytest.skip('Native PG18 tools unavailable for isolated integration checks')
     base = (ROOT / '.runtime').resolve()
     directory = base / ('database_test_' + uuid4().hex)
@@ -89,13 +94,16 @@ def isolated_postgres():
         port = reserve.getsockname()[1]
     running = False
     try:
-        initialized = subprocess.run([str(binary / 'initdb.exe'), '-D', str(data), '-U', 'test_admin',
+        initialized = subprocess.run([str(initdb), '-D', str(data), '-U', 'test_admin',
             '-A', 'trust', '--encoding=UTF8', '--locale=C'], capture_output=True, timeout=90)
         assert initialized.returncode == 0, 'Private PostgreSQL initdb failed'
-        started = subprocess.run([str(binary / 'pg_ctl.exe'), '-D', str(data), '-l', str(directory / 'server.log'),
+        log = directory / 'server.log'
+        started = subprocess.run([str(pg_ctl), '-D', str(data), '-l', str(log),
             '-o', f'-h 127.0.0.1 -p {port} -F', '-w', 'start'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
-        assert started.returncode == 0, 'Private PostgreSQL startup failed'
+        if started.returncode:
+            pytest.fail(log.read_text(encoding='utf-8', errors='replace')[-2000:]
+                        if log.exists() else 'Private PostgreSQL startup failed before logging')
         running = True
         config = dict(host='127.0.0.1', port=port, dbname='postgres', user='test_admin', autocommit=True)
         with psycopg.connect(**config) as admin:
@@ -122,7 +130,7 @@ def isolated_postgres():
         yield config
     finally:
         if running or (data / 'postmaster.pid').exists():
-            stopped = subprocess.run([str(binary / 'pg_ctl.exe'), '-D', str(data), '-m', 'immediate', '-w', 'stop'],
+            stopped = subprocess.run([str(pg_ctl), '-D', str(data), '-m', 'immediate', '-w', 'stop'],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
             assert stopped.returncode == 0, 'Private PostgreSQL stop failed; cluster retained'
         # Only this fixture's unique, absolute workspace path can be removed.
