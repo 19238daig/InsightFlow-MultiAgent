@@ -186,6 +186,10 @@ def task_semantic_evidence(store, task_id):
                     end_date=plan['query']['end_date'], limit=plan['query']['limit'] if plan['limit_applied'] else None,
                     columns=plan['columns'], relationships=plan['relationships'], result_sha256=plan['result_hash'],
                     query_id=next(s['query_id'] for s in snapshots if s['result_hash'] == plan['result_hash'])))
+                if plan.get('comparison'):
+                    values[-1].update(comparison=plan['comparison'], coverage=plan.get('coverage', {}),
+                                      snapshot_id=next(s['snapshot_id'] for s in snapshots
+                                                       if s['result_hash'] == plan['result_hash']))
     return {'items': values}
 
 

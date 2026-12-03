@@ -58,7 +58,8 @@ class KnowledgeService:
         state/vector_index.sqlite under the kb:<session_id> namespace and is
         rebuilt lazily from the current file hashes."""
         if self.file_ids is not None:
-            return self._rank(session_id, query, limit, self.snippets(session_id), {})
+            chunks = [dict(c, generation=None, retrieval='scoped_keyword') for c in self.snippets(session_id)]
+            return self._rank(session_id, query, limit, chunks, {})
         if getattr(self.store.settings, 'kb_background_indexing', False):
             from src.knowledge_index import KnowledgeIndex
             chunks, vector_hits = KnowledgeIndex(self.store).candidates(session_id, query, limit)
@@ -105,9 +106,16 @@ class KnowledgeService:
         results = reranked[:max(0, min(limit, 50))]
         # A generation is immutable, but permissions/source files may have
         # changed since it was built. Reauthorize real returned references.
+        from src.storage import StoreError
+        verified_versions = {}
         for fid in {item['file_id'] for item in results}:
-            self.store.resolve_file(fid, session_id)
-        return results
+            try:
+                self.store.resolve_file(fid, session_id)
+                verified_versions[fid] = self.store.get_file(fid, session_id)['hash']
+            except StoreError as exc:
+                if exc.code != 'not_found':
+                    raise
+        return [item for item in results if item['hash'] == verified_versions.get(item['file_id'])]
 
     def snippets(self, session_id: str) -> list[dict]:
         if self.file_ids == frozenset():

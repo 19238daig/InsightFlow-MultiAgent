@@ -477,6 +477,10 @@ test('running task shows the phase and elapsed time in the inspector', async ({ 
   await expect(
     page.locator('.ds-chat-scroll').getByText('取消测试：分析收入', { exact: true }),
   ).toBeVisible({ timeout: 20000 });
+  const progress = page.locator('[aria-label="任务进度流程"]');
+  await expect(progress).toBeVisible();
+  await expect(progress.locator('[aria-current="step"]')).toBeVisible();
+  await expect(progress.getByText(/返回结果/)).toBeVisible();
   await page.getByRole('button', { name: '任务详情' }).click();
   const inspector = page.getByRole('dialog', { name: '任务与来源' });
   await expect(inspector.getByText(/已进行/)).toBeVisible({ timeout: 30000 });

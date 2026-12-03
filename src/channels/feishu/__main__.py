@@ -36,6 +36,7 @@ def options():
         values.get("WORKBENCH_PUBLIC_BASE_URL", ""),
         on("FEISHU_ATTACHMENTS_ENABLED", "true"),
         on("FEISHU_LINKS_ONLY", "false"),
+        on("FEISHU_RICH_CARDS", "true"),
     )
     return on("FEISHU_ENABLED", "false"), cfg, values.get("FEISHU_APP_SECRET", "")
 
@@ -58,6 +59,8 @@ def sdk_handler(book, config, bot_id):
     return (
         lark.EventDispatcherHandler.builder("", "")
         .register_p2_im_message_receive_v1(receive)
+        .register_p2_im_chat_access_event_bot_p2p_chat_entered_v1(receive)
+        .register_p2_application_bot_menu_v6(receive)
         .register_p2_card_action_trigger(action)
         .build()
     )

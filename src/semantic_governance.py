@@ -32,6 +32,41 @@ class SemanticGovernance:
         state = self.state()
         return self._release(state, state['active']) if state['active'] else builtin_bundle()
 
+    def comparison_issue(self, bundle, state):
+        from src.semantic_comparison import enabled, supports
+        if not enabled(self.store.settings):
+            return '当前工作区尚未启用客户州商品成交额同比。'
+        if self.store.platform is None and not self.store.settings.platform_enabled and not state.get('enforced'):
+            if self.store.settings.semantic_yoy_local_demo and bundle == builtin_bundle():
+                return None
+            return '本地演示可显式启用 SEMANTIC_YOY_LOCAL_DEMO 使用内置同比口径。'
+        rid = state.get('active')
+        record = state.get('releases', {}).get(rid) or {}
+        approvals = record.get('approvals', {})
+        reviewers = {entry.get('user_id') for entry in approvals.values()}
+        if (rid != bundle['id'] or not record.get('published_at') or record.get('revoked_at') or not supports(bundle)
+                or record.get('sha256') != digest(bundle) or set(approvals) != REVIEW_ROLES
+                or len(reviewers) != 2 or None in reviewers or record.get('author') in reviewers
+                or any(entry.get('sha256') != record.get('sha256') for entry in approvals.values())):
+            return '当前工作区需由业务所有者与数据管理员分别审核包含同比定义的口径，并由管理员激活。'
+        return None
+
+    def require_comparison(self, bundle, *, state=None):
+        self.require_visible()
+        if self.store.platform and not (workspace_context.get() or {}).get('id'):
+            raise StoreError('同比查询缺少工作区身份。', 403, 'semantic_workspace_mismatch')
+        issue = self.comparison_issue(bundle, self.state() if state is None else state)
+        if issue:
+            raise StoreError(issue, 409, 'semantic_comparison_unavailable')
+
+    def compile(self, query, bundle):
+        from src.semantic_query import compile_query
+        if not query.comparison:
+            return compile_query(query, bundle)
+        self.require_comparison(bundle)
+        return compile_query(query, bundle, allow_builtin_demo=self.store.platform is None
+                             and not self.store.settings.platform_enabled and self.store.settings.semantic_yoy_local_demo)
+
     def _release(self, state, rid, *, for_execution=True):
         record = state['releases'].get(rid)
         if not record or not record.get('published_at'):
@@ -94,8 +129,13 @@ class SemanticGovernance:
             return
         pinned = task.constraints.get('semantic_release')
         state = self.state()
+        comparison = bool(semantic and semantic.get('comparison'))
+        if comparison and self.store.platform and not (pinned or {}).get('actor_id'):
+            raise StoreError('平台同比查询需固定经审核的工作区口径与提交身份。', 403, 'semantic_actor_required')
+        bundle = self.task_bundle(task, check_actor=True) if pinned or comparison else None
+        if comparison:
+            self.require_comparison(bundle, state=state)
         if pinned:
-            bundle = self.task_bundle(task, check_actor=True)
             if not semantic or semantic['release_sha256'] != digest(bundle):
                 raise StoreError('认证数据源只能通过指标口径查询。', 403, 'semantic_query_required')
         elif state.get('enforced'):
@@ -125,7 +165,9 @@ class SemanticGovernance:
                 if release_id == builtin_bundle()['id'] or release_id in state['releases']:
                     raise StoreError('该口径版本标识已使用。', 409, 'semantic_release_conflict')
                 from src.file_domains import packaged_contracts
-                bundle = {**builtin_bundle(), 'id': release_id, 'file_domains': packaged_contracts()}
+                from src.semantic_comparison import CONTRACT
+                bundle = {**builtin_bundle(), 'id': release_id, 'file_domains': packaged_contracts(),
+                          'comparisons': {'year_over_year': dict(CONTRACT)}}
                 if document_references:
                     from src.semantic_graph import bind_documents
                     bundle['documents'] = bind_documents(self.store, bundle, session_id, document_references)
@@ -190,7 +232,10 @@ class SemanticGovernance:
         state = self.state()
         actor = actor_context.get() or {}
         role = state['roles'].get(actor.get('id'))
-        return dict(active=state['active'], enforced=state.get('enforced', False),
+        active_bundle = state['releases'][state['active']]['bundle'] if state['active'] else builtin_bundle()
+        issue = self.comparison_issue(active_bundle, state)
+        return dict(active=state['active'], enforced=state.get('enforced', False), year_over_year_available=issue is None,
+            year_over_year_status=issue,
             review_role=role, can_administer=bool(actor.get('platform_admin')),
             releases=[dict(id=rid, sha256=r['sha256'], published_at=r.get('published_at'),
                            revoked_at=r.get('revoked_at'), approved_roles=sorted(r['approvals']))

@@ -29,6 +29,27 @@ def test_fallback_switches_on_transient_error():
     assert model.providers[1].calls == 1
 
 
+def test_non_budgeted_fallback_receipt_matches_the_actual_provider():
+    from types import SimpleNamespace
+    from src.agent_support import _model_call_with_retry
+    events, receipt = [], {}
+    def event(kind, _message, **details):
+        events.append({'type': kind, **details})
+
+    runtime = SimpleNamespace(event=event, active_model_calls={})
+    primary, backup = FakeChat('primary', fail=True), FakeChat('backup')
+    model = FallbackModel([primary, backup])
+    result = _model_call_with_retry(runtime, 'main', 'request', lambda _: model.invoke('x'),
+                                    SimpleNamespace(model=model), attempt_receipt=receipt)
+    assert result == 'ok-backup'
+    assert [e['model'] for e in events] == ['primary', 'backup']
+    assert receipt['model'] == 'backup' and receipt['call_id'] == events[-1]['call_id'] != events[0]['call_id']
+    events.append(dict(type='model_usage', call_id=receipt['call_id'], role='main',
+                       usage=dict(input_tokens=1,output_tokens=1,total_tokens=2)))
+    summary = summarize_task({'status':'succeeded'}, events)
+    assert summary['model_calls'] == 2 and summary['unreported_calls'] == 1
+
+
 def test_fallback_preserves_primary_model_name():
     model = FallbackModel([FakeChat('deepseek-v4.1-flash'), FakeChat('backup')])
     assert model.model_name == 'deepseek-v4.1-flash'

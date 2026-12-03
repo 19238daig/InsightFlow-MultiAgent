@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     context_summary_trigger_tokens: int = Field(default=24000, ge=4000)
     context_summary_keep_messages: int = Field(default=6, ge=2, le=40)
     workflow_fast_paths: bool = True
+    semantic_yoy_enabled: bool = True
+    semantic_yoy_workspaces: str = 'default'
+    semantic_yoy_local_demo: bool = False
+    report_direct_edits_enabled: bool = True
+    report_direct_edits_workspaces: str = 'default'
     auto_source_enabled: bool = True
     auto_source_workspaces: str = ''
     auto_source_router_model_enabled: bool = True
@@ -92,6 +97,8 @@ class Settings(BaseSettings):
     api_url: str = 'http://127.0.0.1:8000'
     embedding_backend: str = 'auto'
     kb_background_indexing: bool = False
+    kb_delta_file_limit: int = Field(default=8, ge=0, le=32)
+    memory_order_trend_enabled: bool = True
     memory_experience_ttl_days: int = Field(default=90, ge=1, le=3650)
     reranker_model_path: str = ''
     reranker_dtype: Literal['float16', 'float32'] = 'float16'

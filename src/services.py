@@ -37,7 +37,9 @@ class Services:
 
     def submit(self, session_id: str, request: MessageRequest, key: str | None = None, *, retry_of: str | None = None,
                _database_explicit: tuple[bool, bool] | None = None,
-               _revision_plan: dict | None = None, _retry_selection: dict | None = None) -> dict:
+               _revision_plan: dict | None = None, _retry_selection: dict | None = None,
+               _semantic_query: dict | None = None, _semantic_release: str | None = None,
+               _explain_analysis_ids: list[str] | None = None, channel: str = 'workbench') -> dict:
         key = key or request.idempotency_key
         if key and len(key) > 128:
             raise StoreError('Idempotency key exceeds 128 characters', 422)
@@ -59,6 +61,11 @@ class Services:
             payload['database_fields'] = sorted(request.model_fields_set & {'database_source_ids', 'database_tables'})
         if retry_of:
             payload['retry_of'] = retry_of
+        if _semantic_query is not None:
+            payload['semantic_query'] = _semantic_query
+            payload['semantic_release'] = _semantic_release
+        if _explain_analysis_ids:
+            payload['explain_analysis_ids'] = _explain_analysis_ids
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         with self.store.lock:
             self.store.get_session(session_id)
@@ -126,7 +133,15 @@ class Services:
                 raise StoreError('不用数据模式不能引用文件、查询或报告。', 422, 'source_mode_conflict')
             report_id = request.base_report_id
             if not report_id and source_mode == 'auto' and not parent_id and not revision_plan:
-                from src.source_report import refers_to_latest_report
+                from src.source_report import direct_reports_enabled, latest_analysis_bundle, refers_to_latest_report, standard_result_report
+                if (not {'analysis_ids', 'file_ids', 'database_source_ids', 'database_tables'} & request.model_fields_set
+                        and standard_result_report(request_text) and direct_reports_enabled(self.store)):
+                    analyses = latest_analysis_bundle(self.store, session_id)
+                    if analyses and not expected_outputs:
+                        if 'html' in request_text.casefold():
+                            expected_outputs.append('html')
+                        if 'excel' in request_text.casefold() or 'xlsx' in request_text.casefold():
+                            expected_outputs.append('xlsx')
                 if refers_to_latest_report(request_text):
                     from src.report_catalog import list_report_versions
                     versions = list_report_versions(self.store, session_id, self.store.list_tasks(session_id=session_id))
@@ -212,6 +227,29 @@ class Services:
                     if ref['scope_fingerprint'] != description['scope_fingerprint'] or not set(metadata['tables']).issubset(allowed):
                         raise StoreError('引用的数据库结果超出当前表选择或权限范围。', 403, 'database_table_not_allowed')
             constraints = {'database_sources_explicit': source_explicit, 'database_tables_explicit': table_explicit}
+            if _semantic_query is not None:
+                from src.semantic_governance import SemanticGovernance
+                from src.semantic_query import SemanticQuery, compile_query
+                query = SemanticQuery.model_validate(_semantic_query)
+                if sources != ['olist'] or files or analyses or expected_outputs or source_mode != 'manual':
+                    raise StoreError('语义追问必须使用已确认的 Olist 数据范围。', 403, 'source_not_granted')
+                from src.semantic_catalog import digest as release_digest
+                bundle = SemanticGovernance(self.store).active()
+                if _semantic_release and release_digest(bundle) != _semantic_release:
+                    raise StoreError('统计口径版本已更新，请重新提问后使用新卡片。', 409, 'invalid_reference')
+                plan = compile_query(query, bundle)
+                if not set(plan['tables']) <= set(tables.get('olist', [])):
+                    raise StoreError('查询所需的表超出授权范围。', 403, 'source_not_granted')
+                columns = {f"{table['qualified_name']}.{column['name']}"
+                           for table in catalogs['olist']['tables']
+                           if table['qualified_name'] in tables['olist']
+                           for column in table['columns']}
+                if not set(plan['columns']) <= columns:
+                    raise StoreError('语义查询所需的字段已不可用，请重新提问。', 409, 'invalid_reference')
+                constraints['semantic_request'] = {'query': query.model_dump(mode='json'), 'html_report': False}
+                constraints['semantic_query_release_sha256'] = _semantic_release
+            if _explain_analysis_ids and analyses == _explain_analysis_ids:
+                constraints['explain_analysis_ids'] = _explain_analysis_ids
             if source_mode:
                 from src.platform_db import actor_context
                 constraints.update(source_mode=source_mode, source_actor_id=(actor_context.get() or {}).get('id'),
@@ -243,8 +281,9 @@ class Services:
                 KnowledgeIndex(self.store).enqueue(session_id)
             from src.platform_db import actor_context
             submitter = (actor_context.get() or {}).get('id') if self.store.platform else 'local'
+            from src.engineering import observation_type
             return self.store.create_task(spec, message_id=message['message_id'], idempotency_key=key, request_digest=digest,
-                                          submitted_by=submitter,
+                                          submitted_by=submitter, channel=channel, task_type=observation_type(spec.model_dump(), 'message'),
                                           kind='message', retry_of=retry_of)
     async def upload(self, session_id: str, uploads: list) -> list[dict]:
         self.store.get_session(session_id)
@@ -328,7 +367,7 @@ class Services:
             self.store.add_event(task_id, 'cancel_requested', '已请求取消任务')
             return task
 
-    def retry(self, task_id: str, key: str | None = None) -> dict:
+    def retry(self, task_id: str, key: str | None = None, *, channel: str = 'workbench') -> dict:
         with self.store.lock:
             old = self.store.get_task(task_id)
             if old['status'] not in {'failed', 'interrupted', 'cancelled'}:
@@ -344,7 +383,7 @@ class Services:
                 spec = TaskSpec.model_validate(old['spec']).model_copy(update={'task_id': new_id(), 'parent_task_id': task_id})
                 for file_id in spec.file_ids:
                     self.store.resolve_file(file_id, spec.session_id)
-                task = self.store.create_task(spec, kind=old['kind'], retry_of=task_id, idempotency_key=key)
+                task = self.store.create_task(spec, kind=old['kind'], retry_of=task_id, idempotency_key=key, channel=channel)
                 if old['kind'] == 'profile':
                     for file_id in spec.file_ids:
                         self.store.update_file_metadata(file_id, spec.session_id, profile_task_id=task['task_id'], profile_status='queued', profile_error=None)
@@ -366,7 +405,8 @@ class Services:
             if previous_selection:
                 previous_selection = {**previous_selection, 'semantic_request': flags.get('semantic_request'),
                                       'semantic_release': flags.get('semantic_release'), 'file_domain': flags.get('file_domain')}
-            return self.submit(old['session_id'], request, key, retry_of=task_id,
+            return self.submit(old['session_id'], request, key, retry_of=task_id, channel=channel,
                                _database_explicit=(flags.get('database_sources_explicit', bool(request.database_source_ids)),
                                                    flags.get('database_tables_explicit', bool(request.database_tables))),
-                               _revision_plan=revision_plan, _retry_selection=previous_selection)
+                               _revision_plan=revision_plan, _retry_selection=previous_selection,
+                               _explain_analysis_ids=flags.get('explain_analysis_ids'))

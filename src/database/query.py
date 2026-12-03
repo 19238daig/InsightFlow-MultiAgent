@@ -120,10 +120,10 @@ class DatabaseService:
     def query_semantic(self, task, source_id, query, cancel_check=None):
         from src.semantic_catalog import require_source
         from src.semantic_governance import SemanticGovernance
-        from src.semantic_query import compile_query
         require_source(source_id)
-        bundle = SemanticGovernance(self.store).task_bundle(task, check_actor=True)
-        compiled = compile_query(query, bundle)
+        governance = SemanticGovernance(self.store)
+        bundle = governance.task_bundle(task, check_actor=True)
+        compiled = governance.compile(query, bundle)
         plan = {key: value for key, value in compiled.items() if key not in {'sql', 'params'}}
         pinned = task.constraints.get('semantic_release')
         plan['certified'] = bool(pinned)
@@ -170,16 +170,29 @@ class DatabaseService:
                         start = _compiled_semantic['query']['start_date']
                         end = _compiled_semantic['query']['end_date']
                         if start or end:
+                            comparison = _compiled_semantic.get('comparison')
+                            if comparison:
+                                connection.execute("SELECT pg_catalog.set_config('TimeZone',%s,true)",
+                                                   (_compiled_semantic['timezone'],))
                             first, last = connection.execute(
                                 'SELECT min(order_purchase_timestamp)::date,max(order_purchase_timestamp)::date FROM olist.orders'
                             ).fetchone()
-                            if not first or (start and start > last.isoformat()) or (end and end <= first.isoformat()):
+                            if not first or (not comparison and ((start and start > last.isoformat()) or (end and end <= first.isoformat()))):
                                 coverage = f'可用购买日期为 {first} 至 {last}。' if first else '当前来源没有购买日期记录。'
                                 raise StoreError('所选时间超出数据覆盖范围。' + coverage, 422, 'semantic_period_not_covered')
                             from datetime import timedelta
                             _compiled_semantic['coverage'] = dict(first=first.isoformat(), last=last.isoformat(),
                                 partial=bool((start and start < first.isoformat())
                                              or (end and end > (last + timedelta(days=1)).isoformat())))
+                            if comparison:
+                                coverage = _compiled_semantic['coverage']
+                                until = (last + timedelta(days=1)).isoformat()
+                                for period in ('current', 'prior'):
+                                    lower, upper = comparison[period]
+                                    coverage[period] = 'full' if first.isoformat() <= lower and upper <= until else 'partial'
+                                    if upper <= first.isoformat() or lower >= until:
+                                        coverage[period] = 'absent'
+                                coverage['partial'] = any(coverage[p] != 'full' for p in ('current', 'prior'))
                     snapshot=connection.execute('SELECT pg_catalog.pg_current_snapshot()::text').fetchone()[0]
                     for query in queries:
                         check()

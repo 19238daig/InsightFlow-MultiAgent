@@ -44,6 +44,7 @@ class Selection:
     options: list[dict] = field(default_factory=list)
     query: dict | None = None
     file_domain: dict | None = None
+    html_report: bool = True
 
 
 def enabled(settings, scope=None):
@@ -193,7 +194,9 @@ def _choose(task, store, files, available_databases, event, budget=None):
         if not bundle or digest(bundle) != plan['bundle_sha256']:
             return Selection('memory_source_changed', question='Olist 数据授权或指标口径已变化，请重新提交报告问题。')
         query = SemanticQuery.model_validate(plan['query'])
-        return Selection('regional_review', sources=['olist'], tables={'olist': compile_query(query, bundle)['tables']},
+        from src.memory_trend import TREND
+        reason = 'monthly_order_trend' if plan.get('workflow_id') == TREND else 'regional_review'
+        return Selection(reason, sources=['olist'], tables={'olist': compile_query(query, bundle)['tables']},
                          query=query.model_dump(mode='json'))
     if not (task.database_source_ids or task.analysis_ids or task.expected_outputs or task.constraints.get('report_revision')):
         auto = mode=='auto' and enabled(store.settings, workspace_context.get()) and not task.constraints.get('source_files_explicit')
@@ -205,6 +208,14 @@ def _choose(task, store, files, available_databases, event, budget=None):
                 chosen,binding,question = contract
                 return Selection('file_domain',files=chosen,file_domain=binding,question=question)
     if task.file_ids or task.database_source_ids or task.analysis_ids:
+        if (task.database_source_ids == ['olist'] and not task.file_ids and not task.analysis_ids
+                and not task.constraints.get('report_revision') and 'olist' in available_databases):
+            scoped = _year_comparison(task, SemanticGovernance(store).active(), store)
+            if scoped is not None:
+                allowed = task.database_tables.get('olist')
+                if scoped.tables and allowed is not None and not set(scoped.tables['olist']) <= set(allowed):
+                    return Selection('scope_mismatch', question='所选表不足以计算客户州商品成交额同比，请选择订单、商品明细和客户表。')
+                return scoped
         label = wine_question(task.request)
         if label and not task.analysis_ids:
             expected = wine_bundle()['bindings'][label]
@@ -304,6 +315,9 @@ def _choose(task, store, files, available_databases, event, budget=None):
                              tables={'olist': _metric_tables(named_metrics, text)})
         return Selection('named_file', files=file_ids)
     if bundle:
+        comparison = _year_comparison(task, bundle, store)
+        if comparison is not None:
+            return comparison
         reference = datetime.now(ZoneInfo(bundle['ontology']['timezone'])).date()
         review = re.fullmatch(r'(?:生成)?(\d{4})年olist区域经营复盘(?:报告)?[。？?]?', text)
         if review and task.expected_outputs in ([], ['html']) and 1900 <= int(review[1]) <= 9998:
@@ -338,6 +352,22 @@ def _choose(task, store, files, available_databases, event, budget=None):
     if not task.expected_outputs and not DATA_QUESTION.search(task.request):
         return Selection('conversation')
     return _catalog_selection(task,store,eligible_files,available_databases,event,budget)
+
+
+def _year_comparison(task, bundle, store):
+    from src.semantic_comparison import match_question
+    query = match_question(task.request)
+    if query is None:
+        return None
+    try:
+        plan = SemanticGovernance(store).compile(query, bundle)
+    except StoreError as exc:
+        if exc.code == 'semantic_comparison_unavailable':
+            return Selection('scope_mismatch', question=str(exc))
+        raise
+    report = bool(task.expected_outputs or '报告' in task.request)
+    return Selection('approved_report' if report else 'approved_metric', sources=['olist'],
+                     tables={'olist': plan['tables']}, query=query.model_dump(mode='json'), html_report=report)
 
 
 def _snapshot_files(store, task, file_ids):
@@ -408,9 +438,14 @@ def resolve_sources(task, store, event, cancel_check, *, budget=None):
             if previous and previous.get('semantic_request'):
                 constraints['semantic_request'] = previous['semantic_request']
             elif selection.query:
-                constraints['semantic_request'] = {'query': selection.query, 'html_report': True}
-            updated = task.model_copy(update={'file_ids': selection.files, 'database_source_ids': sources,
-                'database_tables': tables, 'constraints': constraints})
+                constraints['semantic_request'] = {'query': selection.query, 'html_report': selection.html_report}
+                if selection.reason == 'monthly_order_trend':
+                    constraints['semantic_request']['report_kind'] = 'monthly_order_trend'
+            selected = {'file_ids': selection.files, 'database_source_ids': sources,
+                        'database_tables': tables, 'constraints': constraints}
+            if selection.query and selection.query.get('comparison') and selection.html_report and not task.expected_outputs:
+                selected['expected_outputs'] = ['html']
+            updated = task.model_copy(update=selected)
             proof = [ResolvedSource(id=item['file_id'], name=item['name'], kind=_file_kind(item)) for item in records]
             proof.extend(ResolvedSource(id=source, name=available[source]['name'], kind='database',
                                        tables=tables.get(source, [])) for source in sources)

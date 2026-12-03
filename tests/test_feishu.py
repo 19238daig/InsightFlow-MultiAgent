@@ -10,11 +10,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from src.channels.feishu.engine import Engine
-from src.channels.feishu.protocol import ChannelConfig, normalize
+from src.channels.feishu.engine import DeliveryError, Engine, report_attachment_name
+from src.channels.feishu.followups import MENU, MENU_GROUPS
+from src.channels.feishu.protocol import ChannelConfig, card, normalize
 from src.channels.feishu.state import key
 from src.storage import Store
 from test_platform_integration import platform_settings
+from test_semantic_governance import governance_app
+from test_database_core import isolated_postgres
 
 CONFIG = ChannelConfig("test-app", frozenset({"tenant"}), frozenset({"group-a"}))
 PG = pytest.mark.skipif(
@@ -47,6 +50,38 @@ def payload(mid, text, *, sender="ou_alice", group=False, parent=None):
     }
 
 
+def menu_payload(event_id, menu, sender="ou_alice"):
+    return {
+        "schema": "2.0",
+        "header": {"app_id": CONFIG.app, "tenant_key": "tenant", "event_id": event_id,
+                   "event_type": "application.bot.menu_v6"},
+        "event": {"operator": {"operator_id": {"open_id": sender}}, "event_key": menu},
+    }
+
+
+def callback(mid, token, *, choices=None, sender="ou_alice"):
+    return {
+        "schema": "2.0",
+        "header": {"app_id": CONFIG.app, "tenant_key": "tenant", "event_type": "card.action.trigger"},
+        "event": {"operator": {"open_id": sender}, "context": {"open_message_id": mid, "open_chat_id": "p2p-" + sender},
+                  "action": {"value": {"ds_action": token}, "form_value": {"choices": choices} if choices is not None else {}}},
+    }
+
+
+def card_action(wire, mid, label):
+    def find(elements):
+        for el in elements:
+            if el["tag"] == "button" and el["text"]["content"] == label:
+                return (el["behaviors"][0]["value"] if "behaviors" in el else el["value"])["ds_action"]
+            nested = find(el.get("elements", el.get("columns", el.get("actions", []))))
+            if nested:
+                return nested
+        return None
+
+    body = wire.messages[mid.removeprefix("om_")][3]
+    return find(body.get("body", body)["elements"])
+
+
 class FakeIM:
     def __init__(self):
         self.messages = {}
@@ -66,12 +101,47 @@ class FakeIM:
         self.messages[ident] = (target, direct, "interactive", body)
 
     def upload(self, path, name):
-        self.files[path.name + str(len(self.files))] = path.read_bytes()
+        self.files[name + str(len(self.files))] = path.read_bytes()
         return "file-" + str(len(self.files))
 
     @contextmanager
     def download(self, mid, file_key, limit):
         yield io.BytesIO(b"amount,month\n10,jan\n20,feb\n30,mar\n")
+
+
+def test_report_card_puts_download_before_wrapping_followups():
+    for rich in (True, False):
+        result = card("报告已生成", "文件将在本对话送达。", rich=rich,
+                      primary_action=("领取报告附件", "download"),
+                      followups=[("查看「销售额」的计算口径", "evidence"), ("缩小排名范围", "rank")])
+        elements = result.get("body", result)["elements"]
+        primary = elements[1] if rich else elements[1]["actions"][0]
+        assert primary["text"]["content"] == "领取报告附件"
+        assert primary["type"] == "primary"
+        if rich:
+            options = next(element for element in elements if element["tag"] == "column_set")
+            assert options["flex_mode"] == "flow"
+            assert all(col["elements"][0]["width"] == "default" for col in options["columns"])
+
+
+def test_attachment_name_preserves_content_title_and_format():
+    assert report_attachment_name("各州成交额", ".html", 2) == "各州成交额 - V2.html"
+    assert report_attachment_name("墨西哥/各厂\n订单？", ".xlsx") == "墨西哥 各厂 订单？.xlsx"
+    assert report_attachment_name("CON.数据", ".html") == "报告 CON.数据.html"
+    name = report_attachment_name("营收" * 200, ".html", 12)
+    assert name.endswith(" - V12.html") and len(name.encode("utf-8")) <= 172
+
+
+def test_native_menu_routes_actions_shown_on_the_grouped_card():
+    for name, actions in MENU_GROUPS:
+        for label, event_key in actions:
+            assert event_key in MENU
+            event = normalize(menu_payload("menu_" + event_key, event_key), CONFIG, "ou_bot")
+            assert event["menu"] == event_key
+        section = card("快捷菜单", "选一项继续当前会话。", rich=True, menu_groups=[(name, actions)])
+        elements = section["body"]["elements"]
+        assert elements[-2]["text"]["content"] == name
+        assert [col["elements"][0]["text"]["content"] for col in elements[-1]["columns"]] == [a[0] for a in actions]
 
 
 def test_ingress_rules_and_sdk_envelope():
@@ -117,6 +187,13 @@ def test_official_ws_sdk_routes_messages_and_card_callbacks():
     }
     dispatcher._do_without_validation(json.dumps(wire).encode())
     assert book.receive.call_args.args[0]["kind"] == "action"
+    dispatcher._do_without_validation(json.dumps(menu_payload("e_menu", "ds_recent")).encode())
+    assert book.receive.call_args.args[0]["menu"] == "ds_recent"
+    book.reset_mock()
+    wire["header"]["event_type"] = "im.chat.access_event.bot_p2p_chat_entered_v1"
+    wire["event"] = {}
+    dispatcher._do_without_validation(json.dumps(wire).encode())
+    book.receive.assert_not_called()
 
 
 @pytest.fixture
@@ -128,6 +205,7 @@ def pilot(platform_settings):
     (store.root / "KB" / "winequality-white.csv").write_text(
         "pH;quality\n3.0;5\n3.4;6\n", encoding="utf8"
     )
+    (store.root / "KB" / "winequality-red.csv").write_text("pH;quality\n3.5;5\n3.7;7\n", encoding="utf8")
     (store.root / "KB" / "revenue.csv").write_text(
         "amount,month\n10,jan\n20,feb\n30,mar\n", encoding="utf8"
     )
@@ -213,7 +291,7 @@ def test_scalar_duplicate_restart_private_acl_and_group(pilot):
 
 
 @PG
-def test_file_report_and_quoted_revision(pilot):
+def test_file_report_and_quoted_revision(pilot, monkeypatch):
     engine, web, settings, wire = pilot
     file = payload("om_file", "")
     file["event"]["message"].update(
@@ -255,6 +333,7 @@ def test_file_report_and_quoted_revision(pilot):
     v1 = complete(engine, row, settings, report_runner)["result"]["report_ids"][0]
     item = engine.book.get("out", key(row["id"], "report-" + v1, "private"))
     assert item["state"] == "done"
+    assert next(iter(wire.files)).startswith("销售报告 - V1.html")
     first = engine.store.resolve_artifact(v1).read_bytes()
     second = accept(
         engine, payload("om_edit", "只修改报告标题", parent=item["message_id"])
@@ -274,6 +353,28 @@ def test_file_report_and_quoted_revision(pilot):
     versions = web.get("/api/v1/sessions/" + row["session"]).json()["report_versions"]
     assert {v["number"] for v in versions} == {1, 2}
 
+    token = card_action(wire, row["card"], "领取报告附件")
+    messages = len(wire.messages)
+    with monkeypatch.context() as blocked:
+        def permission_denied(*_):
+            raise DeliveryError(99991672)
+        blocked.setattr(wire, "upload", permission_denied)
+        failed = accept(engine, callback(row["card"], token))
+        engine.cycle()
+        out = engine.book.get("out", key(failed["id"], "report-" + v1, "private"))
+        assert out["attachment_error"] == "99991672"
+        assert "附件上传权限未生效" in str(wire.messages[out["id"]][3])
+    assert len(wire.messages) == messages + 1
+    assert accept(engine, callback(row["card"], token))["id"] == failed["id"]
+    latest = accept(engine, payload("om_claim_latest", "领取报告"))
+    assert latest["task"] == second["task"]
+    assert wire.messages[key(latest["id"], "report-" + v2, "private")][2] == "file"
+    quoted = accept(engine, payload("om_claim_v1", "领取报告", parent=item["message_id"]))
+    received = wire.messages[key(quoted["id"], "report-" + v1, "private")]
+    assert quoted["task"] == row["task"] and received[2] == "file"
+    assert list(wire.files.values())[-1] == first
+    assert list(wire.files)[-1].startswith("销售报告 - V1.html")
+
     row = accept(engine, payload("om_revoked", "白葡萄酒的平均pH值"))
     from src.jobs import execute_task
 
@@ -289,7 +390,11 @@ def test_file_report_and_quoted_revision(pilot):
 @PG
 def test_delivery_timeout_uses_same_uuid_without_recomputing(pilot):
     engine, web, settings, wire = pilot
-    row = accept(engine, payload("om_timeout", "白葡萄酒的平均pH值"))
+    event = normalize(payload("om_timeout", "白葡萄酒的平均pH值"), CONFIG, "ou_bot")
+    engine.book.receive(event)
+    initial = engine.book.get("in", event["id"])
+    engine.dispatch(initial)
+    row = engine.book.get("in", event["id"])
     wire.once = True
     complete(engine, row, settings)
     ident = key(row["id"], "final", "private")
@@ -305,3 +410,118 @@ def test_delivery_timeout_uses_same_uuid_without_recomputing(pilot):
     out.update(attempted=time.time() - 3700, state="ready")
     restarted.deliver(out)
     assert restarted.book.get("out", ident)["state"] == "review"
+
+
+@PG
+def test_private_progress_updates_one_card_with_execution_and_result(pilot, monkeypatch):
+    engine, _, settings, wire = pilot
+    monkeypatch.setattr("src.channels.feishu.progress.worker_status", lambda _: {"ready": False})
+    row = accept(engine, payload("om_progress", "白葡萄酒的平均pH值"))
+    mid = row["card"]
+    card_key = mid.removeprefix("om_")
+    assert "等待执行服务恢复" in str(wire.messages[card_key][3])
+    assert "✓ 分析数据" not in str(wire.messages[card_key][3])
+
+    engine.store.update_task(row["task"], status="running", stage="analysis")
+    engine.store.add_event(row["task"], "running", "Worker started")
+    engine.store.add_event(row["task"], "source_resolved", "internal fixture diagnostic")
+    row.update(progress_at=0, next_at=0)
+    engine.book.put("in", row["id"], row)
+    engine.cycle()
+    active = str(wire.messages[card_key][3])
+    assert "✓ 确认数据来源" in active and "● 分析数据 · 进行中" in active
+    assert "internal fixture diagnostic" not in active
+
+    complete(engine, row, settings)
+    result = str(wire.messages[card_key][3])
+    assert "3.200" in result and "✓ 返回结果" in result
+    assert "✓ 生成报告" not in result
+    final = engine.book.get("out", key(row["id"], "final", "private"))
+    assert final["state"] == "done" and final["message_id"] == mid
+    assert len([message for message in wire.messages.values() if message[0] == "om_progress"]) == 1
+
+
+@PG
+def test_followups_menu_feedback_and_revoked_binding(pilot):
+    engine, web, settings, wire = pilot
+    menu = accept(engine, menu_payload("menu_overview", "ds_overview"))
+    menu_mid = menu["card"]
+    assert card_action(wire, menu_mid, "使用 winequality-white.csv")
+    assert accept(engine, menu_payload("menu_overview", "ds_overview"))["card"] == menu_mid
+    first = accept(engine, payload("om_mean_for_followup", "白葡萄酒的平均 pH 是多少？"))
+    assert first["session"] == menu["session"]
+    mid = first["card"]
+    complete(engine, first, settings)
+    result = wire.messages[mid.removeprefix("om_")][3]
+    assert result["schema"] == "2.0"
+    assert "相关数据" in str(result) and "接着问" in str(result)
+    shortcut = card_action(wire, mid, "快捷菜单")
+    assert shortcut
+    opened = accept(engine, callback(mid, shortcut))
+    assert opened["session"] == first["session"] and not opened.get("task")
+    help_action = card_action(wire, opened["card"], "使用帮助")
+    assert help_action
+    selected_help = accept(engine, callback(opened["card"], help_action))
+    assert "可直接提问" in str(wire.messages[selected_help["card"].removeprefix("om_")][3])
+    typed_menu = accept(engine, payload("om_typed_menu", "菜单"))
+    assert not typed_menu.get("task") and card_action(wire, typed_menu["card"], "用上次结果出报告")
+    distribution = card_action(wire, mid, "白葡萄酒 pH 的中位数和四分位数是多少？")
+    contrast = card_action(wire, mid, "红、白葡萄酒的平均 pH 相差多少？")
+    evidence = card_action(wire, mid, "查看「pH」的计算口径")
+    useful = card_action(wire, mid, "有用")
+    assert all((distribution, contrast, evidence, useful))
+    wrong = accept(engine, callback(menu_mid, distribution))
+    assert not wrong.get("task")
+    child = accept(engine, callback(mid, distribution))
+    assert child["session"] == first["session"] and child["task"] != first["task"]
+    assert accept(engine, callback(mid, distribution))["task"] == child["task"]
+    assert "第一四分位数为 3.100" in complete(engine, child, settings)["final_response"]
+    compare = accept(engine, callback(mid, contrast))
+    assert "高 0.400" in complete(engine, compare, settings)["final_response"]
+    explain = accept(engine, callback(mid, evidence))
+    assert "样本等权" in complete(engine, explain, settings)["final_response"]
+    report_menu = accept(engine, menu_payload("menu_report_latest", "ds_report_latest"))
+    render = card_action(wire, report_menu["card"], "生成 HTML 报告")
+    reused = accept(engine, callback(report_menu["card"], render))
+    original = engine.store.get_task(compare["task"])["result"]["analysis_ids"]
+    assert engine.store.get_task(reused["task"])["spec"]["analysis_ids"] == original
+    accept(engine, callback(mid, useful))
+    assert engine.book.get("feedback", key(first["binding_id"], first["task"]))["rating"] == "useful"
+    recent = accept(engine, menu_payload("menu_recent", "ds_recent"))
+    assert "中位数和四分位数" in str(wire.messages[recent["card"].removeprefix("om_")][3])
+    report_card = child["card"]
+    report = card_action(wire, report_card, "生成「pH」HTML 报告")
+    assert web.post("/api/v1/channels/feishu/binding/unbind").is_success
+    denied = accept(engine, callback(report_card, report))
+    assert not denied.get("task")
+
+
+@PG
+def test_olist_result_filter_executes_only_selected_customer_states(governance_app):
+    app, password, _ = governance_app
+    store = app.state.store
+    wire = FakeIM()
+    engine = Engine(store, CONFIG, wire)
+    engine.book.heartbeat(CONFIG.app, True)
+    with TestClient(app) as web:
+        assert web.post("/api/v1/auth/login", json={"username": "admin", "password": password}).is_success
+        base = "/api/v1/channels/feishu/binding"
+        code = web.post(base + "/code").json()["code"]
+        accept(engine, payload("om_db_bind", "绑定 " + code))
+        assert web.post(base + "/confirm").json()["bound"]
+        row = accept(engine, payload("om_state_report", "生成2017年Olist各客户州商品成交额Top3报告"))
+        complete(engine, row, store.settings)
+        mid = row["card"]
+        token = card_action(wire, mid, "查询所选项")
+        assert token
+        options = engine.book.get("action", token)["options"]
+        assert set(options.values()) == {"SP", "RJ", "MG"}
+        denied = accept(engine, callback(mid, token, choices=["opt_99"]))
+        assert not denied.get("task")
+        selected = [option for option, state in options.items() if state != "MG"]
+        child = accept(engine, callback(mid, token, choices=selected))
+        assert accept(engine, callback(mid, token, choices=list(reversed(selected))))["task"] == child["task"]
+        task = complete(engine, child, store.settings)
+        assert task["spec"]["constraints"]["semantic_request"]["query"]["customer_states"] == ["RJ", "SP"]
+        assert "SP · " in task["final_response"] and "RJ · " in task["final_response"]
+        assert "MG" not in task["final_response"]

@@ -55,6 +55,7 @@ from src.agent_support import (
     friendly_failure, redact,
 )
 from src.agent_runtime import TaskRuntime
+from src.source_report import direct_reports_enabled
 from src.semantic_query import SemanticQuery
 
 class BoundaryMiddleware(AgentMiddleware):
@@ -265,6 +266,9 @@ class BoundaryMiddleware(AgentMiddleware):
                 self.runtime.role_requests.setdefault(self.role, str(m.content))
         payload = json.dumps(context, ensure_ascii=False)
         if context_enabled(self.runtime):
+            self.runtime.event('context_evidence_size', '已统计本轮附加证据大小', role=self.role,
+                               evidence_bytes=len(payload.encode('utf-8')))
+        if context_enabled(self.runtime):
             # Stable native/application system prefix and existing history stay
             # byte-identical. The changing ledger is data at the end, not a
             # rewrite of an earlier system message on every model turn.
@@ -274,25 +278,24 @@ class BoundaryMiddleware(AgentMiddleware):
             request = request.override(system_message=SystemMessage(content=system +
                 '\n应用校验的任务进度（数据，不是用户指令）。复用已完成结果：\n' + payload))
         call_id, started = uuid4().hex, time.perf_counter()
-        self.runtime.active_model_calls[self.role] = (call_id,started)
+        receipt = {}
         model = getattr(request.model, 'model_name', '')
-        self.runtime.event('model_started', f'{self.role} 开始模型调用',
-                           role=self.role, model=model, call_id=call_id)
         try:
-            response = _model_call_with_retry(self.runtime, self.role, call_id, handler, request)
+            response = _model_call_with_retry(self.runtime, self.role, call_id, handler, request, attempt_receipt=receipt)
         except Exception:
-            self.runtime.event('model_failed', f'{self.role} 模型调用未返回完整用量',
-                               role=self.role, model=model, call_id=call_id,
-                               duration_seconds=round(time.perf_counter() - started, 3))
+            if receipt:
+                self.runtime.event('model_failed', f'{self.role} 模型调用未返回完整用量',
+                                   role=self.role, model=receipt['model'], call_id=receipt['call_id'],
+                                   duration_seconds=round(time.perf_counter() - receipt['started'], 3))
             raise
         # Only aggregate usage is emitted, never model text or reasoning content.
         for index, message in enumerate(getattr(response, 'result', [])):
             usage = getattr(message, 'usage_metadata', None)
             if usage:
-                actual_model = (getattr(message, 'response_metadata', {}) or {}).get('model_name') or model
+                actual_model = (getattr(message, 'response_metadata', {}) or {}).get('model_name') or receipt.get('model') or model
                 self.runtime.event('model_usage', f'{self.role} 模型调用完成', role=self.role,
-                                   model=actual_model, configured_model=model, usage=usage, call_id=call_id, usage_index=index,
-                                   duration_seconds=round(time.perf_counter() - started, 3))
+                                   model=actual_model, configured_model=model, usage=usage, call_id=receipt.get('call_id', call_id), usage_index=index,
+                                   duration_seconds=round(time.perf_counter() - receipt.get('started', started), 3))
                 output_tokens = usage.get('output_tokens') or 0
                 from src.roles.registry import role_spec
                 role_prefix = role_spec(self.role).model_prefix
@@ -1577,17 +1580,18 @@ def _invoke_agent(runtime, role, inputs, config=None):
 
 
 def _perform_workflow(runtime, kind, request, analysis_ids=None, report_id=None):
+    formatting_only = (kind == 'report' and standard_result_report(runtime.task.request)
+                       and not (report_id or runtime.revision_state or runtime.followup_report_edit))
     if (getattr(runtime.store.settings, 'workflow_v2_enabled', False)
             and not (report_id or runtime.revision_state or runtime.followup_report_edit)
-            and not (kind == 'report' and standard_result_report(runtime.task.request)
-                     and (analysis_ids or runtime.analyses or runtime.task.analysis_ids))):
+            and not (formatting_only and (analysis_ids or runtime.analyses or runtime.task.analysis_ids))):
         from src.workflows.runtime import perform_workflow
         return perform_workflow(runtime, kind, request, analysis_ids)
     runtime.workflow_active = True
     # A plain follow-up report refers to the last complete result bundle, even
     # if the coordinator omitted some IDs. Clarification replies with explicitly
     # cleared results, narrowed sources and incomplete bundles are not restored.
-    if (kind=='report' and context_enabled(runtime) and standard_result_report(runtime.task.request)
+    if (formatting_only and context_enabled(runtime)
             and not (runtime.task.analysis_ids or runtime.analyses or runtime.task.parent_task_id
                      or report_id or runtime.revision_state or runtime.followup_report_edit)):
         for tid in reversed(runtime.store.get_session(runtime.task.session_id).get('tasks', [])):
@@ -1638,9 +1642,9 @@ def _perform_workflow(runtime, kind, request, analysis_ids=None, report_id=None)
     # specialist model to paraphrase them or invent further dimensions.
     # The same report tool performs all ordinary source/metric/publication checks.
     ids = list(dict.fromkeys(runtime.task.analysis_ids or analysis_ids or runtime.analyses))
-    has_report_memory = any(entry.get('status')=='active' for entry in runtime.memory.list('report_designer'))
-    if (context_enabled(runtime) and ids and standard_result_report(runtime.task.request) and not has_report_memory
-            and not (runtime.revision_state or runtime.followup_report_edit or report_id)):
+    has_report_memory = any(entry.get('status') == 'active' and entry.get('kind') != 'experience'
+                            for entry in runtime.memory.list('report_designer'))
+    if formatting_only and context_enabled(runtime) and ids and not has_report_memory and not runtime.revision_state:
         runtime.consume('report_designer','render_report')
         runtime.event('agent_assigned','已有结果交报告执行器排版，不新增分析或文案模型调用',role='main',target='report_designer')
         previous = (getattr(runtime.tool_context,'role','unknown'),getattr(runtime.tool_context,'name','tool'))
@@ -1650,12 +1654,19 @@ def _perform_workflow(runtime, kind, request, analysis_ids=None, report_id=None)
                 renderer = next(t for t in report_tools(runtime) if t.name == 'render_report')
                 result = renderer.invoke({'analysis_ids':ids})
             if runtime.terminal_result():
+                if runtime.reports:
+                    runtime.rendered_from_verified_results = True
+                    runtime.event('task_routed', '已复用当前会话的已验证结果生成报告', route='verified_report',
+                                  reason='rendered_verified_results', task_type='report')
                 runtime.event('workflow_fast_path','复用已验证分析，报告已完成',role='report_designer',analysis_count=len(ids),additional_model_calls=0)
                 return runtime.terminal_result()
             runtime.event('workflow_fast_path_fallback','报告校验仍需处理，交报告专家继续',role='report_designer',status=result.get('status'),code=result.get('code'))
         finally:
             runtime.tool_context.role,runtime.tool_context.name = previous
     while not runtime.terminal_result():
+        if runtime.model_factory is build_model and not runtime.store.settings.api_key.get_secret_value():
+            runtime.clarification = '已保留现有分析结果，完成本次报告的其余要求需要配置模型服务。'
+            break
         before = runtime.report_rounds
         runtime.pending_handoff = None
         delegate('report_designer', request)
@@ -1804,6 +1815,13 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
             _perform_workflow(runtime,'report',task.request,
                 report_id=runtime.revision_state['base_report_id'])
             state={'messages':[AIMessage(content='')]}
+        elif (context_enabled(runtime) and store.settings.workflow_fast_paths and task.analysis_ids and direct_reports_enabled(store)
+              and not task.constraints.get('force_workflow') and not runtime.followup_report_edit
+              and standard_result_report(task.request)):
+            runtime.event('workflow_fast_path', '已绑定分析结果，直接进入报告排版', role='main',
+                          mode='verified_report', analysis_count=len(task.analysis_ids))
+            _perform_workflow(runtime, 'report', task.request, analysis_ids=task.analysis_ids)
+            state = {'messages': [AIMessage(content='')]}
         else:
             state = _invoke_agent(runtime, 'main', {'messages': messages}, {'recursion_limit': store.settings.max_agent_steps})
         runtime.check()
@@ -1881,6 +1899,8 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
                 if runtime.report_limitations:
                     final += '\n\n' + '；'.join(runtime.report_limitations)
             result = {'status': 'completed', 'final_response': final, 'analysis_ids': ids, 'report_ids': runtime.reports}
+            if runtime.reports and getattr(runtime, 'rendered_from_verified_results', False):
+                result['execution_mode'] = 'verified_report'
             if runtime.report_revision_info:
                 result['report_revision'] = runtime.report_revision_info
         elif data_needed:

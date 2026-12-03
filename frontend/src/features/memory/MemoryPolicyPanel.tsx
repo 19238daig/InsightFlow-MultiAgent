@@ -20,7 +20,9 @@ type View = {
   can_edit_project: boolean;
   valid_on: string;
   layers: Record<Scope, Record<string, Field>>;
-  summaries: { event_id: string; session_id: string; category: string; status: string; recorded_at: string }[];
+  summaries: { event_id: string; session_id: string; category: string; status: string; recorded_at: string;
+    topics?: string[]; report_kind?: string; workflow_version?: string; rule_revision?: number;
+    period?: string; evidence?: {event_id: string; session_id: string; period: string}[] }[];
 };
 const fields = [
   { scope: 'profile', key: 'report_format', label: '默认报告格式', options: { html: 'HTML', xlsx: 'Excel', both: 'HTML 和 Excel' } },
@@ -33,13 +35,15 @@ export function MemoryPolicyPanel() {
   const cache = useQueryClient();
   const [asOf, setAsOf] = useState('');
   const [knownAt, setKnownAt] = useState('');
+  const [topic, setTopic] = useState('');
   const [selected, select] = useState('report_format');
   const [form] = Form.useForm();
   const params = new URLSearchParams();
   if (asOf) params.set('valid_on', asOf);
   if (knownAt) params.set('known_at', new Date(knownAt).toISOString());
+  if (topic) params.set('topic', topic);
   const query = useQuery({
-    queryKey: ['memory-policy', asOf, knownAt],
+    queryKey: ['memory-policy', asOf, knownAt, topic],
     queryFn: () => engineeringAPI<View>('/memory/v2?' + params),
   });
   const field = fields.find((f) => f.key === selected) ?? fields[0];
@@ -117,10 +121,17 @@ export function MemoryPolicyPanel() {
         <Button size="small" loading={rebuild.isPending} onClick={() => rebuild.mutate()}>从任务记录重建</Button>
       )}>
         {rebuild.error && <ErrorNotice error={rebuild.error} />}
+        <Input.Search aria-label="搜索历史任务" placeholder="按报告、指标或数据源搜索" allowClear maxLength={60}
+          defaultValue={topic} onSearch={value => setTopic(value.trim())} />
         {view.summaries.length ? <ul>{view.summaries.map((item) => <li key={item.event_id}>
-          <Link to={'/sessions/' + item.session_id + '/chat'}>{item.category}</Link>
+          <Link to={'/sessions/' + item.session_id + '/chat'}>{item.report_kind || item.category}</Link>
           {' · '}{item.recorded_at.slice(0, 10)}{' · '}{item.status === 'succeeded' ? '已完成' : '待确认'}
-        </li>)}</ul> : <p>完成任务后可从这里查看历史线索与来源会话。</p>}
+          {item.topics?.length ? <small> · {item.topics.join(' / ')}</small> : null}
+          {item.workflow_version && <div><small>流程版本 {item.workflow_version.slice(0, 8)}
+            {item.rule_revision ? ' · 规则版本 ' + item.rule_revision : ''}</small>
+            {item.evidence?.map(ref => <span key={ref.event_id}> · <Link to={'/sessions/' + ref.session_id + '/chat'}>
+              复用依据 {ref.period}</Link></span>)}</div>}
+        </li>)}</ul> : <p>{topic ? '未找到当前可访问的匹配记录。' : '完成任务后可从这里查看历史线索与来源会话。'}</p>}
       </Card>
     </Space>
   );

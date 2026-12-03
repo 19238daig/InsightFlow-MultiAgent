@@ -20,8 +20,17 @@ from src.vector_index import VectorIndex, build_embedder
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--backend',choices=['local','ollama'],default='local')
-    p.add_argument('--suite',choices=['retrieval-v2','policy-versions'],default='retrieval-v2')
-    args=p.parse_args(); documents,cases=(policy_retrieval_cases() if args.suite=='policy-versions' else retrieval_cases())
+    p.add_argument('--suite',choices=['retrieval-v2','policy-versions','pending-versions'],default='retrieval-v2')
+    args=p.parse_args()
+    if args.suite == 'pending-versions':
+        from eval_kb_updates import compare_updates
+        root = ROOT / '.runtime/retrieval-evaluations' / new_id()
+        root.mkdir(parents=True)
+        report = compare_updates(root, args.backend, get_settings())
+        (root / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+        print(json.dumps({'path': str(root), 'phases': report['phases']}, ensure_ascii=False, indent=2))
+        return
+    documents,cases=(policy_retrieval_cases() if args.suite=='policy-versions' else retrieval_cases())
     path=ROOT/'config/benchmarks'/(args.suite+'.json')
     path.write_text(json.dumps(dict(version=args.suite,documents=documents,cases=cases),ensure_ascii=False,indent=2),encoding='utf-8')
     root=ROOT/'.runtime/retrieval-evaluations'/new_id();root.mkdir(parents=True)

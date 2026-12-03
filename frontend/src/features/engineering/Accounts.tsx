@@ -44,16 +44,17 @@ function Authenticated({children}: {children: ReactNode}) {
   }
   if (identity.isPending) return <Loading />;
   if (!identity.data?.user) return <main className="ds-login">
-    <div>
+    <div className="ds-login-aura" aria-hidden="true" />
+    <div className="ds-login-card">
       <header className="ds-login-header">
         <span className="ds-brand-mark"><StudioMark /></span>
-        <div><h1>DS Studio</h1><p>登录数据分析工作台</p></div>
+        <div><span className="ds-login-kicker">Agentic analytics</span><h1>DS Studio</h1><p>登录多 Agent 数据分析工作台</p></div>
       </header>
       <Form layout="vertical" onFinish={values => void login(values)} initialValues={{username:'dell'}}>
-        <Form.Item name="username" label="账号" rules={[{required:true,message:'请输入账号'}]}><Input autoComplete="username" /></Form.Item>
-        <Form.Item name="password" label="密码" rules={[{required:true,message:'请输入密码'}]}><Input.Password autoComplete="current-password" /></Form.Item>
+        <Form.Item name="username" label="账号" rules={[{required:true,message:'请输入账号'}]}><Input size="large" autoComplete="username" /></Form.Item>
+        <Form.Item name="password" label="密码" rules={[{required:true,message:'请输入密码'}]}><Input.Password size="large" autoComplete="current-password" /></Form.Item>
         {error && <Alert type="error" title={error.message} />}
-        <Button htmlType="submit" type="primary" block loading={busy}>登录</Button>
+        <Button htmlType="submit" type="primary" block loading={busy} style={{height: 44, borderRadius: 11}}>登录</Button>
       </Form>
       <p>首次管理员凭据保存在本机 .runtime/project-upgrade-20261104/local-owner-credentials.txt。</p>
     </div></main>;
@@ -72,7 +73,7 @@ export function AccountControl() {
   return <div className="ds-account-control">
     <label>工作空间<Select aria-label="工作空间" value={info.workspace!.id} onChange={id => void change(id)}
       options={info.workspaces?.map(w => ({value:w.id,label:w.name}))} /></label>
-    <Space><small>{info.user?.username} · {info.workspace!.role}</small><Button type="link" size="small" onClick={() => void logout()}>退出</Button></Space>
+    <Space className="ds-account-meta"><small><span className="ds-account-dot" aria-hidden="true" />{info.user?.username} · {info.workspace!.role}</small><Button type="link" size="small" onClick={() => void logout()}>退出</Button></Space>
   </div>;
 }
 export function Accounts() {

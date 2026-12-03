@@ -98,4 +98,5 @@ export const stageLabels: Record<string, string> = {
   understanding: '理解需求',
   analysis: '数据分析',
   report: '生成报告',
+  responding: '返回结果',
 };

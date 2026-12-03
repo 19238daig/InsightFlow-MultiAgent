@@ -6,6 +6,22 @@ from src.schemas import Artifact
 from src.storage import Store, StoreError
 
 
+def delivered_report_files(task, artifacts):
+    """Map each public report or manifest to a report ID in the canonical result."""
+    if task['status'] != 'succeeded':
+        return {}
+    committed = set((task.get('result') or {}).get('report_ids', []))
+    reports = [item for item in artifacts if item.kind == 'report' and item.artifact_id in committed]
+    files = {item.artifact_id: item.artifact_id for item in reports}
+    parents = {PurePosixPath(item.relative_path.replace('\\', '/')).parent: item.artifact_id for item in reports}
+    for item in artifacts:
+        if item.kind == 'report_manifest':
+            report_id = parents.get(PurePosixPath(item.relative_path.replace('\\', '/')).parent)
+            if report_id:
+                files[item.artifact_id] = report_id
+    return files
+
+
 def list_report_versions(store: Store, session_id: str, tasks: list[dict]) -> list[dict]:
     # One index read for the whole session; never infer outputs by scanning disk.
     by_task: dict[str, list[Artifact]] = {}

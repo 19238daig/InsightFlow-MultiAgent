@@ -134,7 +134,12 @@ class LeaseQueue:
                   lease_until=excluded.lease_until,attempts=excluded.attempts,state='active'
                 RETURNING lease_until
             """, (tid, record['session_id'], owner, token, self.ttl, attempts + 1)).fetchone()[0]
+            active_count = conn.execute("""SELECT COUNT(*) FROM ds_platform.task_leases l
+                JOIN ds_platform.records r ON r.path='state/tasks/'||l.task_id||'.json'
+                WHERE l.state='active' AND l.lease_until>clock_timestamp()
+                    AND (l.task_id=%s OR r.body->>'status'='running')""", (tid,)).fetchone()[0]
             claimed = store.update_task(tid, status='running', stage='starting', owner=owner,
+                worker_active_count=active_count,
                 lease_owner=owner, fencing_token=token, lease_until=until.isoformat(),
                 execution_attempt=attempts + 1, execution_id=new_id(), child_pid=None,
                 execution_deadline=deadline,

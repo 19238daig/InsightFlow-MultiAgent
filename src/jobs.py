@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 import multiprocessing
 import os
 import signal
@@ -13,6 +14,7 @@ from typing import Callable
 from contextlib import nullcontext
 
 from filelock import FileLock, Timeout
+from psycopg.errors import OutOfMemory
 
 from src.config import Settings
 from src.schemas import TaskSpec, new_id, utcnow
@@ -44,10 +46,15 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
     routing_budget = None
     record = store.get_task(task.task_id)
     kind = record.get('kind', task.intent)
+    def routed(path, reason, task_type=None):
+        event('task_routed', '已选择执行路径', route=path, reason=reason, task_type=task_type)
+
     if kind == 'business_metric':
+        routed('catalog_metric', 'business_metric_entry', 'metric')
         from src.semantic import run_metric_task
         return run_metric_task(task, store, event, cancel_check)
     if kind == 'semantic_query':
+        routed('semantic_query', 'structured_query_entry', 'metric')
         from src.semantic import run_structured_task
         return run_structured_task(task, store, event, cancel_check)
     if kind == 'semantic_lineage':
@@ -78,6 +85,7 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
         from src.agentic_memory import plan_message
         task, memory_reply = plan_message(task, store, event)
         if memory_reply is not None:
+            routed('agentic_memory', 'memory_command')
             return memory_reply
     if kind == 'message' and task.constraints.get('source_mode'):
         from src.source_selection import resolve_sources
@@ -93,17 +101,25 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
         with _span(store, task.task_id, 'task.source_selection'):
             task, question = resolve_sources(task, store, event, cancel_check, budget=routing_budget)
         if question:
+            routed('clarification', 'source_clarification')
             return dict(status='waiting_user', final_response=question, analysis_ids=[], report_ids=[])
+        if task.constraints.get('explain_analysis_ids'):
+            routed('verified_evidence', 'bound_analysis')
+            from src.semantic import explain_verified_analyses
+            return explain_verified_analyses(task, store)
         if task.constraints.get('file_domain'):
+            routed('file_domain', 'bound_file_contract', 'metric')
             from src.file_domains import run_contract
             return run_contract(task,store,event,cancel_check)
         if task.constraints.get('semantic_request'):
+            routed('semantic_query', 'authorized_semantic_request', 'report' if task.expected_outputs else 'metric')
             from src.semantic import run_structured_task
             return run_structured_task(task, store, event, cancel_check)
         if task.constraints.get('report_revision'):
-            from src.source_report import try_rank_revision
-            revised = try_rank_revision(task, store, event, cancel_check)
+            from src.source_report import try_presentation_revision
+            revised = try_presentation_revision(task, store, event, cancel_check)
             if revised is not None:
+                routed('verified_report', 'presentation_revision', 'revision')
                 return revised
     if getattr(store.settings, 'workflow_fast_paths', False):
         from src.semantic import match_metric_question, run_metric_task
@@ -113,6 +129,7 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
         if pinned and task.database_source_ids == ['olist'] and not task.file_ids and not task.analysis_ids and not task.constraints.get('report_revision'):
             text = task.request.strip().strip('。？?！!')
             if text in {'销售额是多少', '按地区看销售额', '按地区统计销售额'}:
+                routed('clarification', 'ambiguous_metric', 'metric')
                 return dict(status='waiting_user', final_response=(
                     '请确认“销售额”是已交付商品成交额还是支付额。若按地区查看，请注明客户州或卖家州，'
                     '以及所需时间范围。当前标准维度支持客户州。'), analysis_ids=[], report_ids=[])
@@ -122,21 +139,35 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
                 date.fromisoformat(task.constraints['bound_sources']['reference_date'])
                 if task.constraints.get('bound_sources') else None))
         if matched:
+            routed('catalog_metric', 'matched_metric', 'metric')
             task = task.model_copy(update={'constraints': {**task.constraints, 'business_metric': matched}})
             store.update_task(task.task_id, spec=task.model_dump())
             with _span(store, task.task_id, 'workflow.catalog_metric'):
                 return run_metric_task(task, store, event, cancel_check)
         if task.file_ids:
-            from src.semantic_files import run_wine_scalar, wine_scalar_binding
+            from src.semantic_files import run_wine_followup, run_wine_scalar, wine_scalar_binding
             binding = wine_scalar_binding(task, store)
             if binding:
+                routed('semantic_file', 'known_file_metric', 'metric')
                 store.update_task(task.task_id, stage='analysis', stages=['understanding', 'analysis'])
                 with _span(store, task.task_id, 'semantic.file_metric'):
                     return run_wine_scalar(task, store, event, cancel_check, binding)
+            followup = run_wine_followup(task, store, event, cancel_check)
+            if followup is not None:
+                routed('semantic_file', 'bound_file_followup', 'metric')
+                return followup
     # KB sources are indexed at API startup and profiled lazily on first use.
     if task.constraints.get('source_mode') and not store.settings.api_key.get_secret_value():
-        return dict(status='waiting_user', final_response='本轮已完成来源判断，接下来的分析需要可用的模型服务。',
-                    analysis_ids=[], report_ids=[])
+        from src.agent_optimization import standard_result_report
+        from src.source_report import direct_reports_enabled
+        reusable_report = (task.analysis_ids and store.settings.workflow_fast_paths and
+                           direct_reports_enabled(store) and store.settings.context_policy == 'enforce'
+                           and not task.constraints.get('force_workflow') and not task.constraints.get('report_revision')
+                           and standard_result_report(task.request))
+        if not reusable_report:
+            routed('clarification', 'model_unavailable')
+            return dict(status='waiting_user', final_response='本轮已完成来源判断，接下来的分析需要可用的模型服务。',
+                        analysis_ids=[], report_ids=[])
     pending = []
     for file_id in task.file_ids:
         item = store.get_file(file_id, task.session_id)
@@ -146,6 +177,7 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
         result = profile_files(task, store, pending, event, cancel_check)
         if result.get('status') == 'failed':
             return result
+    routed('deep_agents', 'expert_execution', 'report' if task.expected_outputs else 'analysis')
     try:
         with _span(store, task.task_id, 'task.import_agents'):
             module = importlib.import_module('src.agents')
@@ -284,7 +316,9 @@ def execute_task(task_id: str, settings: Settings, runner: Callable | None = Non
             store.finalize_profile_task(task_id, 'cancelled', 'Profile task was cancelled')
             store.add_event(task_id, 'cancelled', '任务已取消')
         else:
-            store.update_task(task_id, status='failed', stage='failed', error=reason, finished_at=utcnow())
+            failure_stage = store.get_task(task_id).get('stage')
+            store.update_task(task_id, status='failed', stage='failed', error=reason, finished_at=utcnow(),
+                              failure_stage=failure_stage, error_code=getattr(exc, 'code', type(exc).__name__))
             store.finalize_profile_task(task_id, 'failed', reason)
             store.add_event(task_id, 'failed', reason)
     finally:
@@ -335,7 +369,7 @@ def warm_executor_loop(settings: Settings, runner: Callable | None = None) -> No
                 # not sit 'running' until the timeout.
                 try:
                     store.update_task(task_id, status='failed', stage='failed',
-                                      error='Task executor hit a fatal error', finished_at=utcnow())
+                                      error='Task executor hit a fatal error', failure_stage='execution', error_code='executor_fatal', finished_at=utcnow())
                     store.finalize_profile_task(task_id, 'failed', 'Task executor hit a fatal error')
                 except Exception:
                     pass
@@ -449,7 +483,8 @@ class Worker:
                     child.kill(); child.join(timeout=5)
                 stop_task_containers(tid)
                 status = 'cancelled' if record['cancel_requested'] else 'failed' if timed_out else 'interrupted'
-                self.store.update_task(tid, status=status, stage=status,
+                self.store.update_task(tid, status=status, stage=status, failure_stage=record['stage'],
+                    error_code='deadline_exceeded' if timed_out else 'worker_stopped',
                     error='Task exceeded total time limit' if timed_out else 'Task execution stopped', finished_at=utcnow())
                 self.store.finalize_profile_task(tid, status, 'Profile execution stopped')
                 self.store.add_event(tid, status, '任务超时' if timed_out else '任务已停止')
@@ -457,7 +492,7 @@ class Worker:
                 child.join(timeout=1)
                 stop_task_containers(tid)
                 if self.store.get_task(tid)['status'] == 'running':
-                    self.store.update_task(tid, status='failed', stage='failed',
+                    self.store.update_task(tid, status='failed', stage='failed', failure_stage=record['stage'], error_code='executor_exited',
                         error=f'Task process exited without a result (code {child.exitcode})', finished_at=utcnow())
                     self.store.finalize_profile_task(tid, 'failed', 'Profile process exited without a result')
                     self.store.add_event(tid, 'failed', '执行进程异常退出')
@@ -561,7 +596,8 @@ class Worker:
                 status = 'cancelled' if record['cancel_requested'] else 'failed'
                 self._stop_executor()
                 stop_task_containers(tid)
-                self.store.update_task(tid, status=status, stage=status,
+                self.store.update_task(tid, status=status, stage=status, failure_stage=record['stage'],
+                    error_code='deadline_exceeded' if timed_out else 'worker_stopped',
                     error='Task exceeded total time limit' if timed_out else 'Task execution stopped', finished_at=utcnow())
                 self.store.finalize_profile_task(tid, status, 'Profile execution stopped')
                 self.store.add_event(tid, status, '任务超时' if timed_out else '任务已停止')
@@ -571,7 +607,7 @@ class Worker:
             if not self.executor or not self.executor['process'].is_alive():
                 stop_task_containers(tid)
                 self.store.update_task(tid, status='failed', stage='failed',
-                    error='Task executor exited without a result', finished_at=utcnow())
+                    error='Task executor exited without a result', failure_stage=record['stage'], error_code='executor_exited', finished_at=utcnow())
                 self.store.finalize_profile_task(tid, 'failed', 'Task executor exited without a result')
                 self.store.add_event(tid, 'failed', '执行进程异常退出')
                 del self._active[tid]
@@ -611,7 +647,7 @@ class Worker:
                         self._start_claimed(task, runner)
                     except Exception as exc:
                         self.store.update_task(task['task_id'], status='failed', stage='failed',
-                            error=redact_error(exc, self.store), finished_at=utcnow())
+                            failure_stage='starting', error_code='executor_start_failed', error=redact_error(exc, self.store), finished_at=utcnow())
                         from src.task_stream import best_effort_finish
                         best_effort_finish(self.store, task['task_id'])
                     changed = True
@@ -671,7 +707,14 @@ class Worker:
 
     def claim(self) -> dict | None:
         with self.store.lock:
-            tasks = self.store.list_tasks(unfinished=True)
+            try:
+                tasks = self.store.list_tasks(unfinished=True)
+            except OutOfMemory:
+                # The query failed before any task was claimed. Keep the Worker
+                # alive and give PostgreSQL time to recover before polling again.
+                self._last_claim_attempt = time.monotonic() + 5
+                logging.warning('PostgreSQL ran out of memory while polling the task queue; will retry')
+                return None
             for task in tasks:
                 if task['status'] != 'queued' or task['cancel_requested']:
                     continue
@@ -681,7 +724,7 @@ class Worker:
                 if any(x['status'] not in TERMINAL for x in prior):
                     continue
                 claimed = self.store.update_task(task['task_id'], status='running', stage='starting', owner=self.owner,
-                                                 execution_id=new_id(), started_at=utcnow(),
+                                                 worker_active_count=len(self._active) + 1, execution_id=new_id(), started_at=utcnow(),
                                                  estimate_seconds=self.store.estimate_seconds('message'))
                 self.store.add_event(task['task_id'], 'running', 'Worker 已领取任务')
                 from src.task_stream import best_effort_lifecycle
@@ -723,7 +766,8 @@ class Worker:
                         child.join(timeout=5)
                     stop_task_containers(task_id)
                     status = 'cancelled' if current['cancel_requested'] else 'failed' if timed_out else 'interrupted'
-                    self.store.update_task(task_id, status=status, stage=status,
+                    self.store.update_task(task_id, status=status, stage=status, failure_stage=current['stage'],
+                        error_code='deadline_exceeded' if timed_out else 'worker_stopped',
                                            error='Task exceeded total time limit' if timed_out else 'Task execution stopped', finished_at=utcnow())
                     self.store.finalize_profile_task(task_id, status, 'Profile execution stopped')
                     self.store.add_event(task_id, status, '任务超时' if timed_out else '任务已停止')
@@ -732,7 +776,8 @@ class Worker:
             child.join(timeout=1)
             stop_task_containers(task_id)
             if self.store.get_task(task_id)['status'] == 'running':
-                self.store.update_task(task_id, status='failed', stage='failed', error=f'Task process exited without a result (code {child.exitcode})', finished_at=utcnow())
+                self.store.update_task(task_id, status='failed', stage='failed', failure_stage='execution', error_code='executor_exited',
+                    error=f'Task process exited without a result (code {child.exitcode})', finished_at=utcnow())
                 self.store.finalize_profile_task(task_id, 'failed', 'Profile process exited without a result')
                 self.store.add_event(task_id, 'failed', '执行进程异常退出')
             from src.task_stream import best_effort_finish

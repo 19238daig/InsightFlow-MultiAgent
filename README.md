@@ -2,29 +2,64 @@
 
 [![CI](https://github.com/19238daig/DS-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/19238daig/DS-Studio/actions/workflows/ci.yml)
 
-2026-11-14 全方案补全记录：[实现、真实实验与本地交付](docs/全方案补全_实现与验收.md)。已加入官方 PostgreSQL/SQLite 检查点、后台知识索引、记忆生命周期、受保护 HTTP MCP、三/五/七角色评测，以及独立 HTTPS 演示与备份恢复。继续开发记录见 [多 Worker 租约与故障验收](docs/多Worker租约_实现与故障验收.md)：已实现共享文件系统条件下的租约、fencing、持久预算和双实例接管，跨物理服务器部署尚未验收。
-
-基于 **React + FastAPI + Deep Agents** 的本地数据分析工作台。通过对话分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，生成带交互 SVG 图表的 HTML / Excel 报告，并在后续对话中增量修改报告。
+DS Studio 是一个基于 **React、FastAPI 和 Deep Agents** 的数据分析工作台。用户可以从网页或飞书提问，分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，并把结果生成为可追溯、可修订的 HTML 或 Excel 报告。
 
 > 仓库包含代码、配置模板、合成评测汇总和技能参考，不包含私人密钥、业务数据或运行账本。独立演示可通过脚本生成合成数据；交互式模型分析需要配置自己的模型服务。
 
 ![DS Studio](docs/screenshots/workbench-chat.png)
 
-## 功能
+## 阅读导航
 
-2026-11-15 多 Worker 验收：完整门禁复核后 822 项通过、10 项条件跳过（1 项环境中断超时在同版本补跑通过），14 项租约专项与双容器故障演练通过。详细证据与限制见上方专项文档。
+- [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书接入](#飞书机器人)
+- [架构与任务流程](#架构与任务流程) · [PostgreSQL](#可选-postgresql) · [评测与可观测性](#评测与可观测性)
+- [故障排查](#故障排查) · [开发与测试](#开发与安全) · [独立演示与源码交付](#本地交付包)
+
+## 功能
 
 - **Agent 编排**：默认保留主控、分析、报告三角色；可启用七角色 DAG 工作流，按需加入规划、知识检索、SQL 分析与结果校验，支持有限并行、定点修复和节点检查点。四层记忆、按生效日查证及可复用报告流程见 [Agentic Memory 使用指南](docs/agentic-memory.md)。
 - **文件与知识库**：上传 CSV / Excel / HTML，单文件上限 1 GiB；所有角色可读取明确授权的知识库内容。
 - **PostgreSQL**：可选的只读 SQL 分析，支持来源/表范围选择、结果快照、哈希校验及受限身份示例。
 - **报告**：HTML 内嵌交互 SVG；Excel 保留图表预览。报告结论引用已登记指标，默认不复制原始数据整表。
-- **飞书机器人**：在飞书私聊或群内 @ 提问，复用工作台的分析任务和报告版本。配置与本地模拟验收见[飞书接入指南](docs/feishu-connector.md)。
+- **飞书机器人**：在私聊或群内 @ 提问，在结果卡上继续追问。通过固定菜单按版本领取附件。报告根据已验证的内容提炼标题，附件名附版本号与扩展名。配置与本地模拟验收见[飞书接入指南](docs/feishu-connector.md)。
 - **连续修订**：修改文字、章节、图表、Top N 或口径时保留原版，另存修订版；报告附件跟随对应的助手回复。
 - **执行与观测**：生成的 Python 在受限 Docker 中执行；界面显示分派记录、任务状态、响应时间和服务商实际返回的 Token 用量，支持流式进度。
 - **多 Worker**：可选 PostgreSQL 租约模式，支持会话互斥、过期接管、fencing、执行目录隔离及跨接管持久预算；已完成双实例故障注入，共享文件系统部署条件见专项验收文档。
 - **上下文优化**：按角色裁剪工具、复用有效分析、按需读取配置、保护完整需求并停止无进展循环。复杂分析仍可能需要较长时间。
 
 架构与边界见 [架构说明](docs/ARCHITECTURE.md)。
+
+## 架构与任务流程
+
+```mermaid
+flowchart LR
+    Web["React 工作台"] --> API["FastAPI"]
+    Feishu["飞书长连接"] --> Submit["任务提交服务"]
+    MCP["MCP"] --> Submit
+    API --> Submit
+    Submit --> Queue["任务队列与权限快照"]
+    Queue --> Worker["Worker"]
+    Worker --> Route["来源解析与执行路由"]
+    Route --> Direct["语义查询与报告快速路径"]
+    Route --> Agents["Deep Agents 与可选 DAG 工作流"]
+    Agents --> Tools["知识检索 / 只读 SQL / Docker 沙箱"]
+    Direct --> Evidence["已验证分析与版本化报告"]
+    Tools --> Evidence
+    Evidence --> Delivery["网页回放与飞书投递"]
+```
+
+网页、飞书和 MCP 入口复用任务服务。来源解析将本次任务绑定到工作空间、数据源与可见范围。识别到固定指标或已有结果排版时，可走确定性路径。需要规划、分析或补充证据的任务交给 Agent，执行过程中记录进度、模型回执和可追溯产物。
+
+| 模块 | 职责 |
+| --- | --- |
+| [`frontend/`](frontend/) | React 对话、任务时间线、报告预览、工程中心与数据源界面 |
+| [`src/api.py`](src/api.py)、[`src/services.py`](src/services.py) | API、会话、输入校验、提交、取消与重试 |
+| [`src/channels/feishu/`](src/channels/feishu/) | 飞书长连接、账号绑定、菜单回调、去重、附件上传及投递 |
+| [`src/agents.py`](src/agents.py)、[`src/workflows/`](src/workflows/) | Agent 路由、模型调用、DAG 执行、校验与检查点 |
+| [`src/database/`](src/database/)、[`config/metrics/`](config/metrics/) | 只读查询边界、指标定义、Ontology 和结构化查询 |
+| [`src/reporting.py`](src/reporting.py)、[`templates/`](templates/) | 证据校验、内容标题、HTML / Excel 渲染、报告修订 |
+| [`tests/`](tests/)、[`scripts/`](scripts/) | 本地测试、业务回放、启动诊断和发布检查 |
+
+十层架构的任务观测、报告分流、同比口径、知识补查和记忆流程有单独的实施说明。共享存储租约模式已做同机双实例故障演练，跨物理机部署仍需按实际环境验收。 [十层架构落地与手动验收](docs/DS-Studio_十层架构落地修改方案.md) · [多 Worker 租约与故障验收](docs/多Worker租约_实现与故障验收.md)
 
 ## 本地交付包
 
@@ -85,6 +120,8 @@ powershell -ExecutionPolicy Bypass -File scripts/start.ps1
 - FastAPI 文档：<http://127.0.0.1:8000/docs>
 - 健康检查：<http://127.0.0.1:8000/api/v1/health>
 
+如需使用 8001 端口，运行 `.\scripts\start.ps1 -ApiPort 8001 -NoBrowser`，然后访问 <http://127.0.0.1:8001/>。 `/api/v1/ready` 用于核对前端、Worker 和平台数据库就绪状态。
+
 停止脚本管理的进程：
 
 ```powershell
@@ -110,9 +147,42 @@ macOS / Linux 可使用 `.venv/bin/python` 分别执行上述两个 Python 入�
 3. 说明希望生成的报告和格式。报告完成后可在对应回复下查看来源、预览和下载。
 4. 继续说明修改目标，例如“删除建议章节”“将地区排名改为 Top 10”。原文件保留，新版附在新的回复下。
 
+| 想完成的事 | 示例问题 | 前提 |
+| --- | --- | --- |
+| 查询一个文件指标 | 白葡萄酒的平均 pH 值是多少？ | 知识库中有已授权的对应数据表 |
+| 复用上轮结果出报告 | 把刚才的分析结果整理成 HTML 报告 | 当前会话有可复用的成功分析 |
+| 修改特定报告 | 绑定报告版本后输入「把报告里的 Top 15 改成 Top 10」 | 该版本的图表和数据已登记，并能唯一定位到对应排名图 |
+| 查询商品成交额同比 | 2018 年 4 月各客户州的已交付商品成交额比去年同月变化多少？ | 拥有 Olist 来源授权，且平台已双审并激活同比口径 |
+| 复用订单趋势流程 | 生成 2017 年 1 月至 7 月 Olist 已交付订单月度趋势报告 | 数据包含相应购买月份，并已授权查询 |
+
 配置与真实验收见 [自动选源使用与验收](docs/自动选源_使用与验收.md)。
 
 `KB/` 和其他运行目录会在启动/使用时创建。不要将从第三方取得的数据或含个人信息的数据随代码提交。
+
+## 飞书机器人
+
+飞书连接器复用平台账号、工作空间、分析任务和报告版本。启用 PostgreSQL 账号平台后，可在网页的「工程中心 → 用户与空间 → 飞书机器人」生成绑定码。用户在飞书私聊发送 `绑定 <绑定码>`，然后返回网页确认身份。
+
+1. 在飞书开放平台创建企业自建应用，启用机器人。事件与回调选长连接。接收消息需要 `im.message.receive_v1`，固定菜单需要 `application.bot.menu_v6`，交互卡片需要 `card.action.trigger`。
+2. 为应用配置单聊读消息和以应用身份发消息权限。发送报告附件还需要「获取与上传图片或文件资源」应用身份权限。保存配置后发布应用版本，可用范围按自己的测试或部署场景选择。
+3. 在项目根目录将 [飞书配置模板](config/feishu.env.example)复制为本机的 `.env.feishu`，填写应用凭证、允许的租户与可选群聊，并设置 `FEISHU_ENABLED=true`。
+4. 先启动工作台与 Worker，再启动连接器。执行 `Check` 可核对本地配置。连接后可在「用户与空间」查看在线状态和积压情况。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -c requirements.lock lark-oapi==1.7.3
+.\scripts\feishu.ps1 -Action Check
+.\scripts\feishu.ps1 -Action Start
+```
+
+| 固定菜单 | 操作 |
+| --- | --- |
+| 查数据 | 查看数据字段、沿用上次分析继续问 |
+| 做报告 | 用上次结果出报告、选择数据出报告、领取最新报告、领取历史版本、修改指定版本 |
+| 会话 | 查看最近任务、新建分析会话、使用帮助 |
+
+私聊发送「菜单」也可打开分组卡。发送「领取报告」会领取本会话的最新版本，引用旧报告卡后发送同一句话则领取指定版本。附件名称形如 `各州商品成交额分析报告 - V2.html`。新报告从图表、章节、结论或分析证据提炼主题。旧报告重新领取时也按已保存的内容命名。
+
+群聊提问时，分析结论和报告通过提问者的私聊发送。飞书 IM 附件上限为 30 MB。附件未送达时，结果卡会给出原因及可用的工作台入口。事件、权限、菜单事件 ID、重投和故障诊断的完整配置见 [飞书接入指南](docs/feishu-connector.md)。
 
 ## 可选 PostgreSQL
 
@@ -161,6 +231,9 @@ powershell -ExecutionPolicy Bypass -File scripts/ci.ps1
 
 ## 评测与可观测性
 
+- **任务观测**：在「工程中心 → 部署与观测」按任务类型、渠道、执行路径、终态与实际负载筛选。页面区分排队、执行、飞书投递、数据库锁等待与节点就绪等待。具备完整记录的 DAG 可查看执行关键链。
+- **业务回放**：`scripts/eval_business.py --with-report` 覆盖固定口径快查、客户州报告和连续修订。`--dataset-version` 与 `--start-state` 用于标记可匹配的输入快照和冷热状态。相同条件的评测批次可从「工程中心 → 质量评测」查看。
+- **评测范围**：隔离环境用于回归工具契约、权限与故障处理。真实模型评测需配置提供商。延迟下降与 Token 节省需用同快照、模型、预算及并发条件的实际回放验证。
 - **检索质量评测**：`src/retrieval_evals.py` 提供 recall@k / MRR / nDCG@k 指标；`tests/evals/retrieval_cases.json` 为标注用例（query + 期望片段子串）。`tests/test_retrieval_evals.py` 在 pytest 中作为回归门禁（本地确定性 embedder；本机 Ollama 可达时自动追加 bge-m3 加强门禁）。对真实 KB 运行：`.\.venv\Scripts\python.exe scripts/eval_retrieval.py --cases 你的用例.json [--min-recall 0.9 --min-mrr 0.8]`，不达标退出码为 1。
 - **LLM-as-judge**：`src/llm_judge.py` 评审最终回答的 faithfulness（0-10）、编造风险与具体问题；仅在 `scripts/eval_live.py --judge` 显式启用（调用配置的模型服务，可能产生费用），可用 `JUDGE_MODEL` 指定评审模型。
 - **OpenTelemetry 追踪**：在 `.env` 设置 `OTEL_EXPORTER_OTLP_ENDPOINT`（或 `OTEL_ENDPOINT`）后，每次任务导出一条完整 trace（`task.execute` → 派发 → Agent/工具/沙箱 span），OTLP/HTTP 协议，可接 Langfuse / Jaeger / 任意 OTLP Collector。不设置时为零开销 no-op；span 只携带白名单结构字段，不导出提示词与数据。依赖见 `pyproject.toml` 的 `[observability]` 可选组。
@@ -187,7 +260,7 @@ docker compose up -d --build   # API + Worker，复用宿主机 PostgreSQL 18
 
 在本机 `.env` 设置 `WORKFLOW_V2_ENABLED=true`，重启 API 和 Worker 后，新复杂任务通过“主控 → 规划 → 按需检索/SQL/统计 → 校验 → 报告”执行。默认最多 8 个业务节点、2 个并行专家、12 次模型尝试；单指标和已有报告局部修订继续使用快速路径。新增角色的独立模型可用 `PLANNER_MODEL`、`RETRIEVER_MODEL`、`SQL_ANALYST_MODEL`、`VERIFIER_MODEL` 配置，留空沿用对应主控/分析模型。
 
-任务检查面板显示节点依赖、状态、尝试和预算，并按需读取指标证据。失败后使用已有“重新运行”：只复用输入、授权和实现指纹仍有效的完成节点，校验与报告重新执行。恢复粒度是业务节点，不是工具内部调用或 Token；不提供跨机器 Worker 故障转移。
+任务检查面板显示节点依赖、状态、尝试和预算，并按需读取指标证据。重新运行时，系统只复用输入、授权和实现指纹均有效的完成节点，并重新执行校验与报告。检查点按业务节点保存。跨物理机接管请对照专项演练的前提与验证范围。 [多 Worker 验收](docs/多Worker租约_实现与故障验收.md)
 
 无付费模型的合成文件契约对照：
 
@@ -197,6 +270,18 @@ docker compose up -d --build   # API + Worker，复用宿主机 PostgreSQL 18
 ```
 
 这些成绩验证工具与工作流契约，不表示真实模型准确率。真实模型需显式增加 `--live`，仅在隔离目录使用合成文件，按每任务预算调用已配置服务商。说明、实现边界与验收记录见 [七 Agent 实施指南](docs/七Agent工作流_实施与验收.md)。
+
+## 故障排查
+
+| 现象 | 核对位置 |
+| --- | --- |
+| 网页无法访问 | 核对启动所选端口及 `/api/v1/ready`，检查 `.runtime/api.stderr.log` |
+| 任务一直排队 | 核对 `/api/v1/health` 的 Worker 状态，检查 `.runtime/worker.stderr.log` |
+| 模型调用失败 | 核对本机 `.env` 中的提供商、模型名和鉴权配置，查看任务的失败阶段 |
+| SQL 查询提示无权访问 | 在「工程中心 → 用户与空间」检查来源和表授权，再查看「指标口径」的发布状态 |
+| 飞书没有收到回复 | 确认连接器在线、已绑定正确账号，检查应用发布范围和受理记录 |
+| 飞书报告已生成但附件未送达 | 核对附件上传权限是否生效、文件是否超过 30 MB。权限恢复后可按版本重新领取 |
+| 飞书输入框上方仍是旧菜单 | 确认开发后台发布的是含新菜单的版本，等待菜单刷新后重新打开机器人会话 |
 
 ## 许可证
 

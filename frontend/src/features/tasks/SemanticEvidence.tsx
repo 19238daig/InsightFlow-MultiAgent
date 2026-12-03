@@ -9,8 +9,12 @@ type Evidence = {
   metrics: { id: string; name: string; version: string; unit: string; definition: string }[];
   start_date?: string; end_date?: string; columns: string[]; result_sha256?: string; query_id?: string;
   source_file?: { name: string; sha256: string };
+  comparison?: { version: string; formula: string; null_policy: string; current: string[]; prior: string[] };
+  coverage?: { current?: string; prior?: string; first?: string; last?: string };
+  snapshot_id?: string;
   limit?: number;
 };
+const coverageLabels: Record<string, string> = { full: '覆盖完整', partial: '覆盖不全', absent: '无覆盖' };
 
 export function SemanticEvidence({ taskId }: { taskId: string }) {
   const [opened, setOpened] = useState(false);
@@ -29,11 +33,20 @@ export function SemanticEvidence({ taskId }: { taskId: string }) {
       </Tag>{item.release_id}</p>
       <ul>{item.metrics.map(metric => <li key={metric.id}><strong>{metric.name}</strong> · {metric.version}
         <p>{metric.definition}</p></li>)}</ul>
-      {(item.start_date || item.end_date) && <p>购买时间 {item.start_date || '不限起始'} 至 {item.end_date || '不限结束'}（结束日不含）</p>}
+      {item.comparison ? <>
+        <h4>按客户州比较已交付商品成交额</h4>
+        {(['current', 'prior'] as const).map(period => <p key={period}>
+          {period === 'current' ? '本期' : '上年同期'} {item.comparison![period].join(' 至 ')}（结束日不含）
+          {item.coverage?.[period] && ' · ' + coverageLabels[item.coverage[period]!]}
+        </p>)}
+        <p>{item.comparison.formula}。{item.comparison.null_policy}</p>
+        <p>比较口径 <code>{item.comparison.version}</code></p>
+      </> : (item.start_date || item.end_date) && <p>购买时间 {item.start_date || '不限起始'} 至 {item.end_date || '不限结束'}（结束日不含）</p>}
       {item.limit && <p>查询结果最多包含 {item.limit} 组。</p>}
       <details>
         <summary>查询来源</summary>
         <p>{item.columns.join('、')}</p>
+        {item.snapshot_id && <p>数据库快照 <code>{item.snapshot_id}</code></p>}
         {item.query_id && <p>验证查询编号 <code>{item.query_id.slice(0, 12)}</code> · 结果哈希 <code title={item.result_sha256}>
           {item.result_sha256?.slice(0, 12)}</code></p>}
         {item.source_file && <p>{item.source_file.name} · 文件哈希 <code title={item.source_file.sha256}>

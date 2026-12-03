@@ -23,18 +23,29 @@ class KnowledgeIndex:
     def files(self, session_id):
         return {x['file_id']: x['hash'] for x in self.store.list_files(session_id) if x['source'] == 'kb'}
 
-    def signature(self, session_id):
+    def signature(self, session_id, visible=None):
         s = self.store.settings
-        data = dict(files=self.files(session_id), backend=s.embedding_backend, model=s.ollama_embed_model,
+        data = dict(files=self.files(session_id) if visible is None else visible,
+                    backend=s.embedding_backend, model=s.ollama_embed_model,
                     endpoint=s.ollama_url, chunker='paragraph-v1')
         return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     def status(self, session_id):
         self.store.get_session(session_id)
         manifest = self.store.read_json(self.manifest_path(), {})
-        return dict(ready=manifest.get('signature') == self.signature(session_id),
+        visible = self.files(session_id)
+        indexed = self.indexed_versions(manifest)
+        pending = sum(indexed.get(fid) != value for fid, value in visible.items())
+        return dict(ready=manifest.get('signature') == self.signature(session_id, visible),
+                    pending_files=pending, keyword_fallback_limit=self.store.settings.kb_delta_file_limit,
                     generation=manifest.get('generation'), built_at=manifest.get('built_at'),
                     chunks=len(manifest.get('chunks', [])), embedder=manifest.get('embedder'))
+
+    @staticmethod
+    def indexed_versions(manifest):
+        if 'files' in manifest:
+            return manifest['files']
+        return {row['file_id']: row['hash'] for row in manifest.get('chunks', [])}
 
     def enqueue(self, session_id, *, force=False):
         self.store.get_session(session_id)
@@ -59,7 +70,8 @@ class KnowledgeIndex:
         directory.mkdir(parents=True, exist_ok=True)
         leased = getattr(self.store.settings, 'worker_mode', 'single') == 'leased'
         with (nullcontext() if leased else FileLock(str(directory / 'build.lock'), timeout=120)):
-            signature = self.signature(session_id)
+            versions = self.files(session_id)
+            signature = self.signature(session_id, versions)
             chunks = KnowledgeService(self.store).snippets(session_id)
             embedder = build_embedder(self.store.settings)
             generation = new_id()
@@ -76,29 +88,41 @@ class KnowledgeIndex:
             if signature != self.signature(session_id):
                 raise StoreError('知识库在索引期间改变，旧索引保留，请重新构建。', 409, 'index_source_changed')
             from src.storage import file_hash
-            manifest = dict(generation=generation, signature=signature, path=relative,
+            manifest = dict(generation=generation, signature=signature, path=relative, files=versions,
                 index_hash=file_hash(self.store.safe_path(relative)),
                 embedder=embedder[0], dimension=embedder[1], built_at=utcnow(), chunks=chunks)
             self.store.write_json(self.manifest_path(), manifest)
-            return {key: value for key, value in manifest.items() if key not in {'chunks', 'path'}} | {'chunk_count': len(chunks)}
+            return {key: value for key, value in manifest.items() if key not in {'chunks', 'path', 'files'}} | {'chunk_count': len(chunks)}
 
     def candidates(self, session_id, query, limit):
         from src.backends import KnowledgeService
         from src.vector_index import VectorIndex, build_embedder
         manifest = self.store.read_json(self.manifest_path(), {})
         visible = self.files(session_id)
-        if not manifest:
+        generation = manifest.get('generation')
+        chunks = [dict(c, generation=generation, retrieval='indexed') for c in manifest.get('chunks', [])
+                  if visible.get(c['file_id']) == c['hash']]
+        indexed_ids = [c['chunk_id'] for c in chunks]
+        checked_count = 0
+        if manifest.get('signature') != self.signature(session_id, visible):
             self.enqueue(session_id)
-            # First-query fallback has no document embedding calls. Subsequent
-            # requests consume the background generation after atomic commit.
-            return KnowledgeService(self.store).snippets(session_id), {}
-        chunks = [c for c in manifest['chunks'] if visible.get(c['file_id']) == c['hash']]
-        if manifest['signature'] != self.signature(session_id):
-            self.enqueue(session_id)
+            versions = self.indexed_versions(manifest)
+            changed = [fid for fid, value in visible.items() if versions.get(fid) != value]
+            limit_files = self.store.settings.kb_delta_file_limit
+            if changed and limit_files:
+                checked = changed[:limit_files]
+                checked_count = len(checked)
+                delta = KnowledgeService(self.store, checked).snippets(session_id)
+                chunks.extend(dict(c, generation=None, retrieval='pending_index_keyword') for c in delta)
+        for chunk in chunks:
+            chunk['active_generation'] = generation
+            chunk['keyword_fallback_files'] = checked_count
+        if not indexed_ids:
+            return chunks, {}
         embedder = build_embedder(self.store.settings)
         if manifest['embedder'] != embedder[0]:
             self.enqueue(session_id, force=True)
-            return chunks, {}
+            return [dict(c, retrieval='embedder_changed_keyword') if c['generation'] else c for c in chunks], {}
         path = self.store.safe_path(manifest['path'])
         if getattr(self.store.settings, 'worker_mode', 'single') == 'leased':
             import shutil
@@ -117,5 +141,5 @@ class KnowledgeIndex:
             path = local
         with VectorIndex(path, embedder) as index:
             hits = index.search('kb', query, k=max(limit * 2, 10),
-                                allowed_ids=[c['chunk_id'] for c in chunks])
+                                allowed_ids=indexed_ids)
         return chunks, {key: max(0., value) for key, _, value in hits}

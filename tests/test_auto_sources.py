@@ -21,6 +21,28 @@ def completed(client, store, task_id):
     return client.get('/api/v1/tasks/' + task_id).json()
 
 
+def test_auto_report_binds_immediately_preceding_result_in_same_session(tmp_path):
+    app = create_app(Settings(workspace=tmp_path, workflow_fast_paths=True))
+    store = app.state.store
+    (tmp_path / 'KB' / 'winequality-white.csv').write_text('pH;quality\n3.2;6\n', encoding='utf8')
+    with TestClient(app) as client:
+        sid = client.post('/api/v1/sessions', json={}).json()['session_id']
+        url = f'/api/v1/sessions/{sid}/messages'
+        question = {'source_mode': 'auto', 'content': '白葡萄酒的平均 pH 值是多少？'}
+        first = completed(client, store, client.post(url, json=question).json()['task_id'])
+        assert first['status'] == 'succeeded'
+        report = {'source_mode': 'auto', 'content': '把刚才的分析结果整理成 HTML 报告'}
+        accepted = client.post(url, json=report)
+        assert accepted.status_code == 202
+        spec = store.get_task(accepted.json()['task_id'])['spec']
+        assert spec['analysis_ids'] == first['result']['analysis_ids']
+        assert spec['file_ids'] == first['spec']['file_ids']
+        assert spec['expected_outputs'] == ['html']
+        other = client.post('/api/v1/sessions', json={}).json()['session_id']
+        separate = client.post(f'/api/v1/sessions/{other}/messages', json=report)
+        assert store.get_task(separate.json()['task_id'])['spec']['analysis_ids'] == []
+
+
 def test_file_autoselect_respects_mode_and_file_snapshot(tmp_path):
     app = create_app(Settings(workspace=tmp_path))
     store = app.state.store
@@ -52,7 +74,28 @@ def test_file_autoselect_respects_mode_and_file_snapshot(tmp_path):
 
 
 def test_source_selection_resolves_only_scoped_database_and_preserves_report(governance_app):
-    app, password, _ = governance_app
+    import json
+    import psycopg
+    from bs4 import BeautifulSoup
+    from src.business_evals import numbers
+
+    app, password, pg = governance_app
+    with psycopg.connect(**{**pg, 'user':'ds_test_reader'}) as conn:
+        expected = conn.execute("""
+            SELECT c.customer_state, SUM(i.price)
+            FROM olist.orders o JOIN olist.order_items i USING (order_id)
+                JOIN olist.customers c USING (customer_id)
+            WHERE o.order_status='delivered' AND o.order_purchase_timestamp >= DATE '2017-01-01'
+                AND o.order_purchase_timestamp < DATE '2018-01-01'
+            GROUP BY c.customer_state ORDER BY SUM(i.price) DESC, c.customer_state
+        """).fetchall()
+        order_count = conn.execute("SELECT COUNT(*) FROM olist.orders WHERE order_status='delivered'").fetchone()[0]
+
+    def svg_values(html):
+        soup = BeautifulSoup(html, 'html.parser')
+        marks = soup.select('figure.chart-card svg [id*="dsmark_"]')
+        return [mark.get('data-label', '') for mark in marks]
+
     store = app.state.store
     with TestClient(app) as client, TestClient(app) as outsider:
         assert client.post('/api/v1/auth/login', json={'username': 'admin', 'password': password}).is_success
@@ -68,7 +111,8 @@ def test_source_selection_resolves_only_scoped_database_and_preserves_report(gov
         task_id = client.post(messages, json={'content': 'Olist 已交付订单数是多少？', 'source_mode': 'auto'}).json()['task_id']
         task = completed(client, store, task_id)
         assert task['status'] == 'succeeded', task.get('error')
-        assert '4 单' in task['final_response'] and task['telemetry']['total_tokens'] == 0
+        assert f'{order_count} 单' in task['final_response'] and task['telemetry']['total_tokens'] == 0
+        assert task['telemetry']['model_calls'] == 0
         assert task['spec']['database_tables'] == {'olist': ['olist.orders']}
         task_id = client.post(messages, json={'content': '销售额是多少？', 'source_mode': 'auto'}).json()['task_id']
         task = completed(client, store, task_id)
@@ -87,6 +131,12 @@ def test_source_selection_resolves_only_scoped_database_and_preserves_report(gov
         original = client.get('/api/v1/artifacts/' + rid + '/download')
         assert original.is_success
         previous = hashlib.sha256(original.content).hexdigest()
+        original_labels = svg_values(original.content)
+        assert len(original_labels) == len(expected)
+        for state, amount in expected:
+            assert any(state in mark and amount in numbers(mark) for mark in original_labels)
+        versions = client.get('/api/v1/sessions/'+sid).json()['report_versions']
+        assert any(v['task_id']==task_id and rid in {a['artifact_id'] for a in v['artifacts']} for v in versions)
         revision_id = client.post(messages, json={'content': '把上一份Top3报告改成Top2',
             'source_mode': 'auto'}).json()['task_id']
         revision = completed(client, store, revision_id)
@@ -95,6 +145,31 @@ def test_source_selection_resolves_only_scoped_database_and_preserves_report(gov
         assert revision['telemetry']['total_tokens'] == 0
         assert hashlib.sha256(client.get('/api/v1/artifacts/' + rid + '/download').content).hexdigest() == previous
         assert not [item for item in store.list_artifacts(revision_id) if item.kind == 'sql']
+        edited = revision['result']['report_ids'][0]
+        edited_raw = client.get(f'/api/v1/artifacts/{edited}/download').content
+        edit_labels = svg_values(edited_raw)
+        assert len(edit_labels) == 2
+        for state, amount in expected[:2]:
+            assert any(state in label and amount in numbers(label) for label in edit_labels)
+
+        request = {'content':'把报告标题改为“区域营收复盘”', 'source_mode':'auto', 'base_report_id':edited}
+        headers = {'Idempotency-Key':'isolated-report-title-edit'}
+        first = client.post(messages, json=request, headers=headers).json()['task_id']
+        assert client.post(messages, json=request, headers=headers).json()['task_id'] == first
+        titled = completed(client, store, first)
+        assert titled['status'] == 'succeeded', titled.get('error')
+        changed = client.get('/api/v1/artifacts/'+titled['result']['report_ids'][0]+'/download').content
+        assert '区域营收复盘' in BeautifulSoup(changed,'html.parser').find('h1').get_text()
+        assert svg_values(changed) == edit_labels
+        assert client.get(f'/api/v1/artifacts/{edited}/download').content == edited_raw
+        assert not any(e['type']=='sql_started' for e in store.list_events(first))
+
+        stream = '/api/v1/tasks/'+first+'/stream'
+        frames = [json.loads(line[6:]) for line in client.get(stream).text.splitlines() if line.startswith('data: ')]
+        cursor = frames[0]['seq']
+        replay = [json.loads(line[6:]) for line in client.get(stream,params={'after':cursor}).text.splitlines()
+                  if line.startswith('data: ')]
+        assert [e['seq'] for e in replay] == [e['seq'] for e in frames if e['seq'] > cursor]
 
 
 @pytest.mark.parametrize('content', ['{"candidate_id":"hidden"}', '{"candidate_id":"a","sql":"anything"}',

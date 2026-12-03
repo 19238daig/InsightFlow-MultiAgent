@@ -79,6 +79,21 @@ def topic_for(task, record):
 def outcome_event(task, record):
     result = record.get('result') or {}
     plan = task.constraints.get('agentic_report')
+    query = (task.constraints.get('semantic_request') or {}).get('query') or (plan or {}).get('query', {})
+    metrics = query.get('metric_ids', [])
+    workflow = plan.get('workflow_id', SKILL) if plan else None
+    from src.memory_trend import TREND
+    report_kind = {TREND: '月度订单趋势', SKILL: '州销售排名'}.get(workflow)
+    labels = {'delivered_order_count': '已交付订单数', 'delivered_item_gmv': '商品成交额'}
+    topics = [*task.database_source_ids, *metrics, *(labels[m] for m in metrics if m in labels)]
+    if 'delivered_item_gmv' in metrics:
+        topics.append('销售额')
+    if task.file_ids:
+        topics.append('文件')
+    if not report_kind and result.get('report_ids'):
+        report_kind = '修订报告' if task.constraints.get('report_revision') else '分析报告'
+    if report_kind:
+        topics.append(report_kind)
     learned = (record['status'] == 'succeeded' and plan and result.get('report_ids')
                and result.get('analysis_ids') and result.get('execution_mode') == 'semantic_query')
     return dict(
@@ -86,8 +101,11 @@ def outcome_event(task, record):
         task_id=task.task_id, session_id=task.session_id, message_id=record.get('message_id'),
         recorded_at=record.get('finished_at') or record['updated_at'],
         category=topic_for(task, record), status=record['status'],
-        topics=['Olist', '销售额'] if 'olist' in task.database_source_ids else [],
-        skill={k: plan[k] for k in ('period', 'fingerprint')} if learned else None,
+        topics=list(dict.fromkeys(topics)), source_ids=[*task.database_source_ids, *task.file_ids], metric_ids=metrics,
+        report_kind=report_kind,
+        skill=dict(period=plan['period'], fingerprint=plan['fingerprint'], workflow_id=workflow,
+                   rule_revision=plan.get('rule_revision'), reused=bool(plan.get('skill_id')),
+                   evidence_ids=plan.get('evidence_ids', [])) if learned else None,
         analysis_ids=result.get('analysis_ids', []), report_ids=result.get('report_ids', []),
     )
 
@@ -213,7 +231,7 @@ class MemoryPolicy:
             self.store.write_json(path, rebuilt)
         return {'replayed': len(rebuilt)}
 
-    def history(self, query='', *, current_only=False, limit=5):
+    def history(self, query='', *, current_only=False, limit=5, event_ids=None, workflow_id=None):
         if not self.actor:
             return []
         rows = self.store.read_json(self.path('history'), [])
@@ -222,9 +240,15 @@ class MemoryPolicy:
         for row in reversed(rows[-250:]):
             if monotonic() > deadline:
                 break
+            if event_ids is not None and row['event_id'] not in event_ids:
+                continue
+            if workflow_id and (not row.get('skill') or row['skill'].get('workflow_id', SKILL) != workflow_id):
+                continue
             if current_only and (not self.task or row['session_id'] != self.task.session_id):
                 continue
-            if query and query.casefold() not in ' '.join([row['category'], *row.get('topics', [])]).casefold():
+            fields = ' '.join([row['category'], *row.get('topics', []), *row.get('metric_ids', []),
+                               *row.get('source_ids', []), row.get('report_kind') or '']).casefold()
+            if query and any(token not in fields for token in query.casefold().split()):
                 continue
             try:
                 task = self.store.get_task(row['task_id'])
@@ -233,6 +257,15 @@ class MemoryPolicy:
                 if task['session_id'] != row['session_id'] or task['status'] != row['status']:
                     continue
                 if not task_sources_visible(task, self.scope):
+                    continue
+                versions = task['spec'].get('constraints', {}).get('bound_sources', {}).get('files', {})
+                mismatched = False
+                for fid in task['spec'].get('file_ids', []):
+                    item = self.store.get_file(fid, row['session_id'])
+                    if fid in versions and item['hash'] != versions[fid]:
+                        mismatched = True
+                        break
+                if mismatched:
                     continue
                 self.store.get_session(row['session_id'])
             except StoreError:
@@ -304,7 +337,8 @@ def consult(policy, event, *, key=None, query='', day=None, known_at=None):
         items = [{k: item[k] for k in ('event_id', 'key', 'value', 'effective_from', 'recorded_at',
                                       'reason', 'revision', 'source')}] if item else []
     else:
-        items = [{k: row[k] for k in ('event_id', 'task_id', 'session_id', 'category', 'recorded_at', 'status')}
+        items = [{k: row[k] for k in ('event_id', 'task_id', 'session_id', 'category', 'recorded_at', 'status',
+                                      'topics', 'source_ids', 'metric_ids', 'report_kind') if k in row}
                  for row in policy.history(query[:60], limit=4)]
     stop = 'evidence_found' if items else 'insufficient_evidence'
     event('memory_consulted', '已查证可用记忆' if items else '没有找到可用的历史证据',
@@ -318,11 +352,13 @@ def plan_message(task, store, event):
     text = task.request.strip().rstrip('。？?!！')
     match = SET_PROFILE.fullmatch(text) or READ_FACT.fullmatch(text) or READ_HISTORY.fullmatch(text)
     report = REPORT.fullmatch(re.sub(r'\s+', '', text))
-    if not match and not report:
+    from src.memory_trend import TREND, trend_request
+    trend = trend_request(text, task, store)
+    if not match and not report and not trend:
         return task, None
     policy = MemoryPolicy(store, task)
-    def reply(answer, **extra):
-        return task, dict(status='completed', final_response=answer, report_ids=[], analysis_ids=[],
+    def reply(answer, *, status='completed', **extra):
+        return task, dict(status=status, final_response=answer, report_ids=[], analysis_ids=[],
                           execution_mode='agentic_memory', **extra)
     if not policy.actor:
         return reply('登录当前工作空间后即可使用这项记忆。')
@@ -355,10 +391,7 @@ def plan_message(task, store, event):
             or task.analysis_ids or task.constraints.get('report_revision')
             or task.constraints.get('source_files_explicit') or task.constraints.get('database_sources_explicit')
             or task.constraints.get('database_tables_explicit')):
-        return reply('该排名报告使用工作空间授权的 Olist 数据。请选择自动选源并清除本轮手动限定。')
-    evidence = consult(policy, event, key='report_top_n')['items']
-    if not evidence:
-        return reply('当前没有生效的项目报告排名规则。请由空间所有者在 Agent 记忆中登记排名范围。')
+        return reply('该报告使用工作空间授权的 Olist 数据。请选择自动选源并清除本轮手动限定。')
     from src.semantic_catalog import digest
     from src.semantic_governance import SemanticGovernance
     from src.source_selection import enabled
@@ -369,39 +402,59 @@ def plan_message(task, store, event):
         return reply('当前工作空间未提供有效的 Olist 指标口径。')
     from src.build_info import source_fingerprint
     from src.semantic_query import SemanticQuery
-    year, month = map(int, report.groups())
-    start = date(year, month, 1)
-    end = date(year + (month == 12), month % 12 + 1, 1)
-    version = digest({'skill': SKILL, 'policy': POLICY, 'implementation': source_fingerprint(), 'bundle': bundle})
-    candidates = skill_evidence(policy, version)
-    if text.startswith('用已验证流程') and len(candidates) < 2:
+    if trend:
+        if not store.settings.memory_order_trend_enabled:
+            return reply('工作空间当前未启用订单月度趋势报告流程。')
+        if not trend.query:
+            return reply(trend.prompt, status='waiting_user', memory_period_request=TREND,
+                         memory_reuse_requested=trend.reuse)
+        query = trend.query
+        skill = TREND
+        period = f'{query.start_date}/{query.end_date}'
+        reuse_requested = trend.reuse
+        rule = {}
+    else:
+        evidence = consult(policy, event, key='report_top_n')['items']
+        if not evidence:
+            return reply('当前没有生效的项目报告排名规则。请由空间所有者在 Agent 记忆中登记排名范围。')
+        year, month = map(int, report.groups())
+        start = date(year, month, 1)
+        end = date(year + (month == 12), month % 12 + 1, 1)
+        query = SemanticQuery(metric_ids=['delivered_item_gmv'], dimensions=['customer_state'],
+                              start_date=start, end_date=end, order_by='delivered_item_gmv', limit=evidence[0]['value'])
+        period = start.isoformat()
+        skill = SKILL
+        reuse_requested = text.startswith('用已验证流程')
+        rule = dict(rule_event_id=evidence[0]['event_id'], rule_revision=evidence[0]['revision'])
+    version = digest({'skill': skill, 'policy': POLICY, 'implementation': source_fingerprint(), 'bundle': bundle,
+                      **rule})
+    candidates = skill_evidence(policy, version, skill)
+    if reuse_requested and len(candidates) < 2:
         event('memory_skill', '流程尚未在两个不同月份验证', policy=POLICY, stop_reason='not_validated')
-        return reply('该流程尚未通过两个不同月份的交付验证。可先按项目规则生成两份不同月份的报告。')
+        return reply('该流程尚未通过两个不同期间的交付验证。可先生成两份不同期间的同类报告。')
     if len(candidates) >= 2:
-        event('memory_skill', '复用已验证的排名报告流程，重新查询本次月份数据',
-              policy=POLICY, skill=SKILL, version=version, evidence_ids=[r['event_id'] for r in candidates])
-    query = SemanticQuery(metric_ids=['delivered_item_gmv'], dimensions=['customer_state'],
-                          start_date=start, end_date=end, order_by='delivered_item_gmv',
-                          limit=evidence[0]['value'])
+        event('memory_skill', '复用已验证的报告流程，重新查询本次期间数据',
+              policy=POLICY, skill=skill, version=version, evidence_ids=[r['event_id'] for r in candidates])
     previous = task.constraints.get('source_retry_selection', {}).get('semantic_request')
     if previous and previous.get('query') != query.model_dump(mode='json'):
         return reply('项目规则已变化，请重新提交报告问题以采用当前规则。')
     formats = task.expected_outputs or FORMATS[policy.profile().get('report_format', 'html')]
-    plan = {'period': start.isoformat(), 'fingerprint': version, 'query': query.model_dump(mode='json'),
-            'rule_event_id': evidence[0]['event_id'], 'rule_revision': evidence[0]['revision'],
-            'bundle_sha256': digest(bundle), 'skill_id': SKILL if len(candidates) >= 2 else None}
+    plan = {'period': period, 'workflow_id': skill, 'fingerprint': version, 'query': query.model_dump(mode='json'),
+            **rule, 'bundle_sha256': digest(bundle), 'skill_id': skill if len(candidates) >= 2 else None,
+            'evidence_ids': [r['event_id'] for r in candidates] if len(candidates) >= 2 else []}
     task = task.model_copy(update={'expected_outputs': formats, 'constraints': {
         **task.constraints, 'agentic_report': plan}})
     store.update_task(task.task_id, spec=task.model_dump())
     return task, None
 
 
-def skill_evidence(policy, version):
+def skill_evidence(policy, version, workflow_id=SKILL):
     """Two distinct successful periods and still-present report artifacts."""
     selected = {}
-    for row in policy.history(limit=30):
+    for row in policy.history(limit=30, workflow_id=workflow_id):
         skill = row['skill']
-        if not skill or skill['fingerprint'] != version or skill['period'] in selected:
+        if (not skill or skill.get('workflow_id', SKILL) != workflow_id
+                or skill['fingerprint'] != version or skill['period'] in selected):
             continue
         try:
             if not row['report_ids'] or not row['analysis_ids']:

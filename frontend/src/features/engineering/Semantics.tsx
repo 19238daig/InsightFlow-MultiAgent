@@ -11,7 +11,7 @@ type Impact = { items: { artifact_id: string; name: string; release_ids: string[
   scanned: number; complete: boolean; projected: number };
 type Reviewer = 'business_owner' | 'data_steward';
 type Release = { id: string; approved_roles: Reviewer[]; published_at?: string; revoked_at?: string };
-type Releases = { active: string | null; enforced: boolean; review_role: Reviewer | null;
+type Releases = { active: string | null; enforced: boolean; year_over_year_available?: boolean; year_over_year_status?: string; review_role: Reviewer | null;
   can_administer: boolean; releases: Release[]; audit: { action: string; at: string; release_id?: string }[] };
 const graphURL = '/engineering/semantic/graph';
 const releasesURL = '/engineering/semantic/releases';
@@ -105,12 +105,21 @@ export function SemanticRun({ sessionId, options }: {
   sessionId: string; options: { value: string; label: string }[];
 }) {
   const cache = useQueryClient();
+  const releases = useQuery({ queryKey: ['semantic-releases'], queryFn: () => engineeringAPI<Releases>(releasesURL),
+    enabled: options.some(option => option.value === 'delivered_item_gmv') });
   const [metrics, setMetrics] = useState<string[]>([]);
   const [dimension, setDimension] = useState<string>();
   const [sort, setSort] = useState<string>();
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [limit, setLimit] = useState(5);
+  const [comparison, setComparison] = useState(false);
+  const [month, setMonth] = useState('');
+  const [compareSort, setCompareSort] = useState('yoy_percent');
+  const [compareLimit, setCompareLimit] = useState(50);
+  const [year, monthNumber] = month.split('-').map(Number);
+  const monthReady = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && year >= 2 && year <= 9998;
+  const nextMonth = monthNumber === 12 ? [year + 1, 1] : [year, monthNumber + 1];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
   const [task, setTask] = useState<string>();
@@ -120,7 +129,11 @@ export function SemanticRun({ sessionId, options }: {
     setTask(undefined);
     try {
       const response = await engineeringAPI<{task_id: string}>('/sessions/' + sessionId + '/semantic/query', {
-        query: { metric_ids: metrics, dimensions: dimension ? [dimension] : [], start_date: start || null,
+        query: comparison ? { metric_ids: ['delivered_item_gmv'], dimensions: ['customer_state'],
+          start_date: month + '-01', end_date: String(nextMonth[0]).padStart(4, '0') + '-' +
+            String(nextMonth[1]).padStart(2, '0') + '-01', comparison: 'year_over_year',
+          order_by: compareSort, limit: compareLimit } :
+          { metric_ids: metrics, dimensions: dimension ? [dimension] : [], start_date: start || null,
           end_date: end || null, order_by: sort || null, limit },
         html_report: htmlReport,
       });
@@ -129,11 +142,26 @@ export function SemanticRun({ sessionId, options }: {
     } catch (err) { setError(err as Error); }
     finally { setBusy(false); }
   }
-  const ready = metrics.length > 0 && limit >= 1 && limit <= 50 && (!start || !end || end > start);
+  const ready = comparison ? releases.data?.year_over_year_available && monthReady && Number.isInteger(compareLimit) && compareLimit >= 1 && compareLimit <= 50 :
+    metrics.length > 0 && limit >= 1 && limit <= 50 && (!start || !end || end > start);
   return <section aria-label="组合查询">
     <h3>组合查询</h3>
     <p>选择指标、分组和购买时间。查询会记录所用口径与结果证据。</p>
     <Space wrap className="engineering-toolbar">
+      <Select aria-label="查询方式" value={comparison ? 'year_over_year' : 'standard'}
+        onChange={value => { setComparison(value === 'year_over_year'); setTask(undefined); setError(undefined); }}
+        options={[{ value: 'standard', label: '常规组合查询' }, { value: 'year_over_year', label: '客户州商品成交额同比',
+          disabled: !releases.data?.year_over_year_available }]} />
+    </Space>
+    {releases.data?.year_over_year_available === false && <p>{releases.data.year_over_year_status}</p>}
+    {comparison ? <Space wrap className="engineering-toolbar">
+      <label>购买月份<Input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
+      <label>从高到低排序<Select aria-label="同比排序" value={compareSort} onChange={setCompareSort}
+        options={[{ value: 'yoy_percent', label: '同比变化率（%）' }, { value: 'gmv_difference', label: '差额（BRL）' },
+          { value: 'delivered_item_gmv', label: '本期金额（BRL）' }, { value: 'prior_gmv', label: '上年同期金额（BRL）' }]} /></label>
+      <label>最多客户州数<Input type="number" min={1} max={50} value={compareLimit}
+        onChange={event => setCompareLimit(Number(event.target.value))} /></label>
+    </Space> : <><Space wrap className="engineering-toolbar">
       <Select mode="multiple" aria-label="组合查询指标" placeholder="选择指标" value={metrics}
         style={{ minWidth: 230 }} onChange={value => { setMetrics(value); if (sort && !value.includes(sort)) setSort(undefined); }}
         options={options} />
@@ -147,11 +175,11 @@ export function SemanticRun({ sessionId, options }: {
       <label>结束日期（不含）<Input type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
       <label>最多分组数<Input type="number" min={1} max={50} value={limit}
         onChange={event => setLimit(Number(event.target.value))} /></label>
-    </Space>
+    </Space></>}
     <Space wrap>
       <Button type="primary" disabled={!ready || busy} onClick={() => void submit(false)}>运行组合查询</Button>
-      <Button disabled={!ready || busy || !dimension || !sort}
-        onClick={() => void submit(true)}>生成 HTML 排名报告</Button>
+      <Button disabled={!ready || busy || (!comparison && (!dimension || !sort))}
+        onClick={() => void submit(true)}>{comparison ? '生成 HTML 同比报告' : '生成 HTML 排名报告'}</Button>
     </Space>
     {task && <p role="status">已提交任务。<Link to={'/sessions/' + sessionId + '/chat'}>回到对话查看结果</Link></p>}
     {error && <ErrorNotice error={error} />}

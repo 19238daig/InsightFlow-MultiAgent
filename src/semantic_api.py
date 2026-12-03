@@ -8,7 +8,7 @@ from src.schemas import TaskSpec
 from src.semantic_catalog import metric_definitions
 from src.semantic_governance import SemanticGovernance
 from src.semantic_graph import browse_graph, report_impact, task_semantic_evidence
-from src.semantic_query import SemanticQuery, compile_query
+from src.semantic_query import SemanticQuery
 from src.storage import StoreError
 
 
@@ -16,6 +16,7 @@ class SemanticRunRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     query: SemanticQuery
     html_report: bool = False
+    report_kind: Literal['ranking', 'monthly_order_trend'] | None = None
 
 
 class DocumentReference(BaseModel):
@@ -82,7 +83,10 @@ def register_semantics(app, store, services, prefix):
 
     @app.post(prefix + '/sessions/{session_id}/semantic/query', status_code=202)
     def submit(session_id: str, request: SemanticRunRequest):
-        if request.html_report and (len(request.query.dimensions) != 1
+        if request.report_kind == 'monthly_order_trend':
+            from src.memory_trend import validate_trend
+            validate_trend(request, store.settings)
+        elif request.html_report and not request.query.comparison and (len(request.query.dimensions) != 1
                 or request.query.order_by not in request.query.metric_ids or not request.query.descending
                 or request.query.limit > 50):
             raise StoreError('排名报告需选一个维度、按选定指标降序，且最多显示 50 项。', 422, 'semantic_report_scope')
@@ -90,16 +94,21 @@ def register_semantics(app, store, services, prefix):
             store.get_session(session_id)
             governance = SemanticGovernance(store)
             governance.require_visible()
-            compiled = compile_query(request.query, governance.active())
+            compiled = governance.compile(request.query, governance.active())
             sources, tables, _ = services.database_selection(['olist'], {'olist': compiled['tables']})
             title = '按标准口径' + ('生成排名报告' if request.html_report else '查询') + ' · ' + '、'.join(
                 m['name'] for m in compiled['definitions'])
+            if request.report_kind == 'monthly_order_trend':
+                title = '按购买月统计已交付订单数趋势报告'
+            if request.query.comparison:
+                title = f"{request.query.start_date:%Y-%m} 各客户州商品成交额同比" + ('报告' if request.html_report else '')
             spec = TaskSpec(session_id=session_id, request=title, intent='semantic_query',
                 database_source_ids=sources, database_tables=tables,
                 expected_outputs=['html'] if request.html_report else [],
                 constraints={'semantic_request': request.model_dump(mode='json')})
             message = store.append_message(session_id, 'user', title, task_id=spec.task_id)
-            task = store.create_task(spec, kind='semantic_query', message_id=message['message_id'])
+            task = store.create_task(spec, kind='semantic_query', message_id=message['message_id'],
+                                     channel='workbench', task_type='report' if spec.expected_outputs else 'metric')
         return dict(task_id=task['task_id'], status=task['status'])
 
 

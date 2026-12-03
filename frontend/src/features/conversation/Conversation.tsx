@@ -126,12 +126,15 @@ function Message({
             aria-label="复制回答"
             type="text"
             size="small"
+            className="ds-copy-button"
             icon={<CopyOutlined />}
             onClick={() => {
               navigator.clipboard.writeText(item.content);
               void message.success('回答已复制。');
             }}
-          />
+          >
+            复制
+          </Button>
         )}
       </div>
       <div className="ds-prose">
@@ -152,9 +155,11 @@ function Message({
       )}
       {!user && resolution?.status === 'selected' && !!resolution.sources?.length && (
         <div className="ds-source-proof" aria-label="本轮使用的来源">
-          <span>本轮来源</span>
+          <span className="ds-proof-label">本轮来源</span>
           {resolution.sources.map((source) => (
-            <Tag key={source.id}>{source.name}</Tag>
+            <Tag key={source.id} className="ds-proof-tag">
+              {source.name}
+            </Tag>
           ))}
           {originalQuestion && (
             <Button
@@ -247,11 +252,32 @@ export function Conversation({
       setChoosing(false);
     }
   }
-  // Stage from the live stream when it is authoritative, else from the polled
-  // task record; a per-second local timer keeps elapsed time visibly moving.
+  const waitingForWorker = task?.status === 'queued' && health?.worker.ready === false;
+  const recordedStage = task?.stage === 'starting' ? 'understanding' : task?.stage;
+  const streamedStage =
+    stream.stage === 'report' || stream.stage === 'report_validation'
+      ? 'report'
+      : stream.stage === 'analysis'
+        ? 'analysis'
+        : undefined;
   const stageKey =
-    stream.stage === 'analysis' || stream.stage === 'report' ? stream.stage : (task?.stage ?? '');
-  const stageText = stageLabels[stageKey] ?? '';
+    task?.status === 'queued'
+      ? 'queued'
+      : stream.answer
+        ? 'responding'
+        : recordedStage === 'report'
+          ? 'report'
+          : streamedStage || recordedStage || 'understanding';
+  const stageText = waitingForWorker ? '等待执行服务' : stageLabels[stageKey];
+  const phases = [
+    ...new Set([
+      'queued',
+      ...(task?.stages?.length ? task.stages : ['understanding']),
+      ...(stageLabels[stageKey] && stageKey !== 'responding' ? [stageKey] : []),
+      'responding',
+    ]),
+  ];
+  const currentPhase = phases.indexOf(stageKey);
   const [elapsed, setElapsed] = useState<number | null>(null);
   useEffect(() => {
     if (!live || !task?.created_at) return;
@@ -391,34 +417,33 @@ export function Conversation({
             <span className="ds-live-dot" />
             {stageText && <Tag color="processing">{stageText}</Tag>}
             {liveElapsed && <span>已进行 {liveElapsed}</span>}
-            {(task?.stages?.length ?? 0) > 0 && (
-              <div className="ds-pipeline" aria-label="任务进度流程">
-                {(() => {
-                  const stages = task!.stages ?? [];
-                  const currentIdx = stages.indexOf(stageKey);
-                  return stages.map((s, i) => (
-                    <span
-                      key={s}
-                      className={
-                        i === currentIdx
-                          ? 'ds-pipeline-active'
-                          : i < currentIdx
-                            ? 'ds-pipeline-done'
-                            : 'ds-pipeline-todo'
-                      }
-                    >
-                      {i > 0 && ' → '}
-                      {i < currentIdx ? '✓ ' : ''}
-                      {stageLabels[s] ?? s}
-                    </span>
-                  ));
-                })()}
-              </div>
-            )}
+            <div className="ds-pipeline" aria-label="任务进度流程">
+              {phases.map((phase, index) => (
+                <span
+                  key={phase}
+                  aria-current={index === currentPhase ? 'step' : undefined}
+                  className={
+                    index === currentPhase
+                      ? 'ds-pipeline-active'
+                      : index < currentPhase
+                        ? 'ds-pipeline-done'
+                        : 'ds-pipeline-todo'
+                  }
+                >
+                  {index > 0 && ' → '}
+                  {index < currentPhase ? '✓ ' : ''}
+                  {stageLabels[phase] ?? phase}
+                </span>
+              ))}
+            </div>
             {task?.cancel_requested === true
               ? '已请求取消，正在等待任务停止。'
-              : stream.progress ||
-                (task!.status === 'queued' ? '问题已受理，正在排队。' : '正在分析，请稍候…')}
+              : waitingForWorker
+                ? '问题已保留，等待执行服务恢复。'
+                : stageKey === 'responding'
+                  ? '正在返回已验证的结果。'
+                  : stream.progress ||
+                    (task!.status === 'queued' ? '问题已受理，正在排队。' : '任务正在处理。')}
             {stream.answer && (
               <div className="ds-prose">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{stream.answer}</ReactMarkdown>
@@ -525,8 +550,11 @@ function Welcome({ sid }: { sid: string }) {
     <section className="ds-welcome" aria-labelledby="welcome-title">
       <div className="ds-welcome-intro">
         <div>
+          <span className="ds-welcome-kicker">Multi-agent workspace</span>
           <h2 id="welcome-title">从一个数据问题开始</h2>
-          <p>直接提问，助手会从可用文件、知识库和数据库中匹配来源。</p>
+          <p>
+            直接提问，助手会从可用文件、知识库和数据库中匹配来源，并保留每一次计算与交付的痕迹。
+          </p>
         </div>
         <div className="ds-welcome-art" aria-hidden="true">
           <StudioMark />
@@ -538,13 +566,15 @@ function Welcome({ sid }: { sid: string }) {
             icon: <DotChartOutlined />,
             label: '查询指标',
             question: '白葡萄酒的平均 pH 值是多少？',
+            hint: '精确取数与口径说明',
           },
           {
             icon: <FileTextOutlined />,
             label: '生成报告',
             question: '生成2017年Olist区域经营复盘报告',
+            hint: '多步骤分析与交付',
           },
-        ].map(({ icon, label, question }) => (
+        ].map(({ icon, label, question, hint }) => (
           <button
             key={label}
             type="button"
@@ -561,14 +591,18 @@ function Welcome({ sid }: { sid: string }) {
             <span>
               <strong>{label}</strong>
               <small>{question}</small>
+              <em className="ds-prompt-hint">{hint}</em>
             </span>
             <ArrowRightOutlined aria-hidden="true" />
           </button>
         ))}
       </div>
-      <Button type="link" size="small" loading={loading} onClick={loadExample}>
-        载入售后工单与制度示例
-      </Button>
+      <div className="ds-welcome-foot">
+        <span>还没有数据？</span>
+        <Button type="link" size="small" loading={loading} onClick={loadExample}>
+          载入售后工单与制度示例
+        </Button>
+      </div>
     </section>
   );
 }

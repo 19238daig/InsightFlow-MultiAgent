@@ -72,6 +72,7 @@ class TaskRuntime:
         self.prior_reports: list[dict] = []
         self.analyses: list[str] = []
         self.reports: list[str] = []
+        self.rendered_from_verified_results = False
         self.retrieved_references: list[dict] = []
         self.report_analysis_ids: list[str] = []
         self.clarification: str | None = None
@@ -269,11 +270,20 @@ class TaskRuntime:
         except Exception as exc:
             self.last_error = redact(exc, self.store)
             code = redact(getattr(exc, 'code', type(exc).__name__), self.store)[:100]
+            status = getattr(exc, 'status', None)
+            if status in {401, 403}:
+                recovery = 'refresh_authorization'
+            elif isinstance(exc, (TimeoutError, ConnectionError)) or status in {429, 502, 503, 504}:
+                recovery = 'retry_within_budget'
+            elif status in {400, 409, 422}:
+                recovery = 'correct_request'
+            else:
+                recovery = 'inspect_failure'
             self.event('tool_error', self.last_error[:1000],
                        role=getattr(self.tool_context, 'role', 'unknown'),
                        tool=getattr(self.tool_context, 'name', getattr(function, '__name__', 'tool')),
-                       code=code)
-            return {'status': 'error', 'code': code, 'message': self.last_error}
+                       code=code, recovery=recovery)
+            return {'status': 'error', 'code': code, 'message': self.last_error, 'recovery': recovery}
 
     def analysis_summary(self, analysis, *, details=False):
         summary = analysis.model_dump()
@@ -515,9 +525,15 @@ class TaskRuntime:
         for aid in ids:
             analysis = self.authorize_analysis(aid)
             definition = next(iter(analysis.metric_definitions.values()), {})
+            metrics = analysis.metrics
+            preview = metrics
+            if context_enabled(self) and len(metrics) > 12:
+                named = [key for key in metrics if key.casefold() in self.task.request.casefold()]
+                keys = list(dict.fromkeys([*named, *metrics]))[:12]
+                preview = {key: metrics[key] for key in keys}
             completed.append({'analysis_id': aid, 'file_ids': list(analysis.input_versions),
                 'database_source_ids': list(dict.fromkeys(ref['source_id'] for ref in analysis.db_refs)),
-                'metrics': analysis.metrics, 'operation': definition.get('operation'),
+                'metrics': preview, 'metric_count': len(metrics), 'operation': definition.get('operation'),
                 'group_by': definition.get('group_by'), 'aggregations': definition.get('aggregations'),
                 'table_ids': analysis.table_ids, 'chart_ids': analysis.chart_ids})
         return {'remaining_tool_calls': remaining, 'completed_analyses': completed,

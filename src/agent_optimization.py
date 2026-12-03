@@ -12,6 +12,8 @@ from collections.abc import Mapping
 
 from langchain.agents.middleware import AgentMiddleware
 
+from src.source_report import standard_result_report
+
 
 def enabled(runtime) -> bool:
     return getattr(runtime.store.settings, 'context_policy', 'off') == 'enforce'
@@ -35,22 +37,6 @@ def revision_digest(state):
     # new system message on every turn breaks prefix reuse and wastes tokens.
     return {key: state[key] for key in ('base_report_id', 'base_report_hash', 'base_version',
         'base_analysis_ids', 'targets', 'supplemental_analysis_ids', 'supplement_request') if key in state}
-
-
-def standard_result_report(request: str) -> bool:
-    """Only a formatting-only request, never a new subject/chart/style/edit.
-
-    The complete request must match. Novel business requirements cannot be
-    discarded by matching a loose substring such as 'generate report'.
-    """
-    import re
-    text = re.sub(r'[\s，。！!,.、：:;；?？]', '', request).casefold()
-    chinese = (r'(?:请)?(?:帮我)?(?:(?:根据|基于|使用|把|将)?'
-               r'(?:刚才|刚刚|上次|上述|以上|已有|当前|本次)(?:的)?(?:分析结果|分析|结果))?'
-               r'(?:生成|制作|导出|整理成|转成|输出)(?:一份|一个)?(?:中文)?'
-               r'(?:(?:html|excel|xlsx)(?:和|及|与|/)?)*(?:分析)?报告')
-    english = r'(?:please)?(?:generate|create|export)(?:a)?(?:(?:html|excel|xlsx)(?:and|/)?)*(?:analysis)?report(?:from(?:the)?(?:previous|above|existing)results)?'
-    return bool(re.fullmatch(chinese, text) or re.fullmatch(english, text))
 
 
 class ContextPolicyMiddleware(AgentMiddleware):
@@ -113,12 +99,24 @@ class ContextPolicyMiddleware(AgentMiddleware):
                 thinned.append(value)
             chosen=thinned
         before, after = tool_chars(request.tools), tool_chars(chosen)
+        history_bytes = 0
+        tool_response_bytes = 0
+        for message in request.messages:
+            content = getattr(message, 'content', '')
+            serialized = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, default=str)
+            size = len(serialized.encode('utf-8'))
+            if getattr(message, 'type', '') == 'tool':
+                tool_response_bytes += size
+            else:
+                history_bytes += size
         self.runtime.event('context_payload', '已统计角色输入与工具定义', role=self.role,
             policy=mode, tool_count_before=len(request.tools), tool_count_after=len(chosen),
             tool_schema_chars_before=before, tool_schema_chars_after=after,
+            request_bytes=len(self.runtime.task.request.encode('utf-8')),
+            conversation_bytes=history_bytes, tool_response_bytes=tool_response_bytes,
             system_chars=len(str(request.system_message.content)) if request.system_message else 0,
             message_chars=sum(len(str(getattr(m, 'content', ''))) for m in request.messages),
-            units='unicode_characters_not_provider_tokens')
+            units='chars_unicode_bytes_utf8')
         if mode == 'enforce':
             request = request.override(tools=chosen)
         return handler(request)

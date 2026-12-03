@@ -75,7 +75,7 @@ def summarize_task(task: dict, events: list[dict], *, now=None, settings=None, s
     missing = len(calls - reported)
     coverage = ('partial' if missing or failed_calls else 'recorded' if legacy else 'complete') if samples else 'unavailable'
     deterministic = (task.get('status') == 'succeeded' and not calls and not samples and
-        (task.get('result') or {}).get('execution_mode') in {'catalog_metric', 'verified_report', 'semantic_query', 'semantic_file'})
+        (task.get('result') or {}).get('execution_mode') in {'catalog_metric', 'verified_report', 'semantic_query', 'semantic_file', 'mcp_metric'})
     if deterministic:
         coverage = 'not_required'
     cost_usd = round(sum(cost_by_model.values()), 6)

@@ -137,8 +137,11 @@ function Home() {
       <span className="ds-brand-mark">
         <StudioMark />
       </span>
-      <h1>DS Studio</h1>
-      <p>创建对话后即可提问，助手会为本次分析匹配可用来源。</p>
+      <span className="ds-welcome-kicker">Agentic analytics workspace</span>
+      <h1>从一个问题，到一份可交付结论</h1>
+      <p>
+        创建对话后即可提问。助手会为本次分析匹配文件、知识库与数据库来源，并把来源、过程与版本留在工作台里。
+      </p>
       <Button type="primary" size="large" icon={<PlusOutlined />} loading={busy} onClick={create}>
         创建第一个对话
       </Button>
@@ -153,6 +156,14 @@ const tabs = [
   { key: 'memory', label: 'Agent 记忆', icon: BookOutlined },
   { key: 'engineering', label: '工程中心', icon: ControlOutlined },
 ];
+const tabHints: Record<string, string> = {
+  chat: '提问、追问与报告修订',
+  data: '来源、字段与知识库',
+  reports: '按版本交付的文件',
+  activity: '每次请求的运行记录',
+  memory: '个人档案与项目规则',
+  engineering: '能力、质量与交付状态',
+};
 function WorkspaceNav({ sid, view }: { sid: string; view: string }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -341,9 +352,9 @@ function Workbench() {
         <span className="ds-brand-mark">
           <StudioMark />
         </span>
-        <div>
+        <div className={styles.brandText}>
           <strong>DS Studio</strong>
-          <small>数据分析工作台</small>
+          <small>Agentic analytics</small>
         </div>
       </div>
       <AccountControl />
@@ -393,7 +404,14 @@ function Workbench() {
             </div>
           ))}
       </nav>
-      {sessionFilter && !visibleSessions.length && <p className="ds-hint">没有找到匹配的对话。</p>}
+      {sessionFilter && !visibleSessions.length && (
+        <div className="ds-empty-inline">
+          <span>没有找到匹配的对话</span>
+          <Button type="link" size="small" onClick={() => setFilter('')}>
+            清空搜索
+          </Button>
+        </div>
+      )}
       {!sessionFilter && matchingSessions.length > 8 && (
         <Button type="text" block aria-expanded={allSessions} onClick={() => setAllSessions(!allSessions)}>
           {allSessions ? '收起较早对话' : '查看较早对话'}
@@ -423,7 +441,11 @@ function Workbench() {
   );
   return (
     <div className={styles.shell}>
-      {isDesktop && <aside className={styles.sidebar}>{side}</aside>}
+      {isDesktop && (
+        <aside className={styles.sidebar} aria-label="会话与账号">
+          {side}
+        </aside>
+      )}
       <main className={styles.main}>
         <header className={styles.topbar}>
           <div className={styles.pageIdentity}>
@@ -437,7 +459,9 @@ function Workbench() {
             />
             <div className={styles.heading}>
               <h1>{tabs.find((t) => t.key === view)?.label ?? '数据对话'}</h1>
-              <p title={session.data?.title}>{session.data?.title || '正在载入会话…'}
+              <p title={tabHints[view]}>
+                {tabHints[view] ?? '工作区'}
+                {session.data?.title ? ` · ${session.data.title}` : ''}
                 {session.data?.channel === 'feishu' && ' · 飞书会话，仅本人可见'}
               </p>
             </div>
@@ -515,7 +539,9 @@ function Workbench() {
                         <h2>数据与知识库</h2>
                         <p>浏览可用来源、检查字段，或限定下次提问使用的数据。</p>
                       </div>
-                      <DatabaseOutlined />
+                      <span className="ds-page-glyph" aria-hidden="true">
+                        <DatabaseOutlined />
+                      </span>
                     </div>
                     <SourcePicker key={sid} sid={sid} health={health.data} expanded />
                   </div>
@@ -553,10 +579,18 @@ function Workbench() {
         onClose={() => setLeft(false)}
         size="min(320px, 100vw)"
         className="ds-side-drawer"
+        rootClassName="ds-drawer-glass"
       >
         {side}
       </Drawer>
-      <Drawer title="任务与来源" open={right} onClose={() => setRight(false)} size="min(440px, 100vw)" destroyOnHidden>
+      <Drawer
+        title="任务与来源"
+        open={right}
+        onClose={() => setRight(false)}
+        size="min(440px, 100vw)"
+        destroyOnHidden
+        rootClassName="ds-drawer-glass"
+      >
         {inspector}
       </Drawer>
       <Drawer
@@ -566,6 +600,7 @@ function Workbench() {
         size="min(460px, 100vw)"
         destroyOnHidden
         extra={<Button onClick={() => setChoosingData(false)}>返回提问</Button>}
+        rootClassName="ds-drawer-glass"
       >
         <SourcePicker key={sid} sid={sid} health={health.data} />
       </Drawer>

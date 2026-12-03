@@ -1,5 +1,5 @@
 .ds-engineering {
-  padding: 24px 28px;
+  padding: clamp(20px, 2.2vw, 30px) clamp(18px, 2.4vw, 34px) 40px;
   min-width: 0;
   height: 100%;
   overflow: auto;
@@ -9,24 +9,41 @@
   align-items: start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 .ds-engineering h2 {
-  margin: 0 0 8px;
-  font-size: 22px;
+  margin: 0 0 7px;
+  font-size: clamp(21px, 1.7vw, 24px);
+  font-weight: 730;
+  letter-spacing: -0.024em;
+}
+.ds-engineering h3 {
+  margin-top: 30px;
+  font-size: 16.5px;
+  font-weight: 680;
+  letter-spacing: -0.012em;
+}
+.ds-engineering > p,
+.ds-engineering section > p {
+  max-width: 78ch;
 }
 .ds-engineering p {
   color: var(--ds-muted);
-  line-height: 1.65;
+  line-height: 1.72;
 }
 .ds-engineering .ant-alert {
   margin-bottom: 20px;
 }
 .ds-engineering .ant-descriptions {
   margin: 20px 0;
+  overflow: hidden;
+  border-radius: var(--ds-radius-md);
 }
 .ds-engineering .ant-table-wrapper {
   margin-top: 18px;
+}
+.ds-engineering .ant-tabs-nav {
+  margin-bottom: 22px !important;
 }
 .ds-engineering .engineering-toolbar {
   display: flex;
@@ -35,71 +52,150 @@
   gap: 12px;
   margin: 18px 0;
 }
+.ds-engineering .engineering-toolbar h3 {
+  margin: 0;
+}
+.ds-engineering details {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--ds-surface-2) 70%, transparent);
+}
+.ds-engineering details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: var(--ds-text-md);
+}
 .ds-engineering .engineering-result {
   font-variant-numeric: tabular-nums;
 }
 .ds-account-form {
   max-width: 440px;
 }
+/* Sign-in: a focused, branded moment rather than a bare form. */
 .ds-login {
+  position: relative;
+  isolation: isolate;
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  background: var(--ds-bg);
+  overflow: hidden;
   padding: 24px;
+  background:
+    linear-gradient(var(--ds-grid-line) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, var(--ds-grid-line) 1px, transparent 1px) 0 0 / 48px 48px;
 }
-.ds-login > div {
+.ds-login-aura {
+  position: absolute;
+  inset: auto;
+  z-index: -1;
+  width: min(760px, 92vw);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, color-mix(in srgb, var(--ds-brand) 22%, transparent), transparent 70%),
+    radial-gradient(closest-side at 70% 60%, color-mix(in srgb, var(--ds-violet) 18%, transparent), transparent 70%);
+  filter: blur(28px);
+  opacity: 0.75;
+}
+.ds-login-card {
+  position: relative;
   width: min(420px, 100%);
-  padding: clamp(22px, 5vw, 38px);
-  border: 1px solid var(--ds-border);
-  border-top: 3px solid var(--ds-brand);
-  border-radius: 14px;
-  background: var(--ds-surface);
+  padding: clamp(24px, 4.4vw, 38px);
+  border: 1px solid color-mix(in srgb, var(--ds-border) 72%, transparent);
+  border-radius: 22px;
+  background: var(--ds-surface-glass);
   box-shadow: var(--ds-shadow-sheet);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+}
+.ds-login-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 34px auto;
+  height: 2px;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(90deg, transparent, var(--ds-brand), var(--ds-violet), transparent);
+  opacity: 0.85;
 }
 .ds-login-header {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding-bottom: 22px;
+  padding-bottom: 20px;
   margin-bottom: 22px;
-  border-bottom: 1px solid var(--ds-border);
+  border-bottom: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
+}
+.ds-login-kicker {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--ds-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ds-faint);
 }
 .ds-login-header h1 {
-  font-size: 28px;
-  font-weight: 750;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  font-size: 27px;
+  font-weight: 770;
+  line-height: 1.1;
+  letter-spacing: -0.032em;
   margin: 0 0 4px;
+  color: var(--ds-text-strong);
 }
 .ds-login-header p {
   margin: 0;
 }
-.ds-login > div > p {
+.ds-login-card > p {
   margin: 20px 0 0;
 }
 .ds-login p {
   color: var(--ds-muted);
-  font-size: 13px;
+  font-size: var(--ds-text-sm);
   overflow-wrap: anywhere;
   line-height: 1.7;
 }
 .ds-login .ant-alert {
   margin-bottom: 16px;
 }
+.ds-login .ant-btn {
+  margin-top: 4px;
+}
 .ds-account-control {
-  margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--ds-border);
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
 }
 .ds-account-control label {
   display: grid;
   gap: 6px;
-  font-size: 12px;
-  color: var(--ds-muted);
+  font-family: var(--ds-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ds-faint);
 }
 .ds-account-control .ant-space {
-  margin-top: 4px;
+  margin-top: 8px;
+}
+.ds-account-meta {
+  width: 100%;
+  justify-content: space-between;
+  font-size: var(--ds-text-sm);
+  color: var(--ds-muted);
+}
+.ds-account-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--ds-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-success) 16%, transparent);
+  vertical-align: 1px;
 }
 @media (max-width: 640px) {
   .ds-engineering {

@@ -197,13 +197,20 @@ class TransactionLock:
         self.fence = None
 
     def __enter__(self):
+        start = time.perf_counter()
         self.guard.acquire()
         depth = getattr(self.db.local, 'depth', 0)
         if depth == 0:
+            process_wait = time.perf_counter() - start
             try:
                 conn = self.db.take()
                 conn.execute('SET LOCAL lock_timeout=\'30s\'')
-                conn.execute('SELECT pg_advisory_xact_lock(%s)', (self.key,))
+                from src.performance import record_transaction_wait
+                advisory_start = time.perf_counter()
+                try:
+                    conn.execute('SELECT pg_advisory_xact_lock(%s)', (self.key,))
+                finally:
+                    record_transaction_wait(process_wait, time.perf_counter() - advisory_start)
                 self.db.local.connection = conn
                 self.db.local.failed = False
                 if self.fence:

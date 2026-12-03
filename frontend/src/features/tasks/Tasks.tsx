@@ -328,12 +328,14 @@ export function ActivityPage({
 }) {
   const [filter, setFilter] = useState('all');
   const logs = session.question_logs ?? [];
+  const count = (value: string) =>
+    value === 'all' ? logs.length : logs.filter((l) => l.status === value).length;
   return (
     <div className="ds-page-content">
       <div className="ds-page-heading">
         <div>
           <h2>提问日志</h2>
-          <p>每次请求独立记录，响应时间包含排队与执行。</p>
+          <p>每次请求独立记录，响应时间包含排队与执行。点击问题可回看当时的来源与证据。</p>
         </div>
         <Select
           aria-label="筛选任务状态"
@@ -341,7 +343,7 @@ export function ActivityPage({
           onChange={setFilter}
           options={['all', 'succeeded', 'running', 'failed', 'waiting_user'].map((value) => ({
             value,
-            label:
+            label: `${
               value === 'all'
                 ? '全部状态'
                 : (
@@ -351,7 +353,8 @@ export function ActivityPage({
                       failed: '失败',
                       waiting_user: '待补充',
                     } as Record<string, string>
-                  )[value],
+                  )[value]
+            } · ${count(value)}`,
           }))}
         />
       </div>
@@ -362,7 +365,7 @@ export function ActivityPage({
           .filter((l) => filter === 'all' || l.status === filter)
           .slice()
           .reverse()}
-        pagination={{ pageSize: 20 }}
+        pagination={{ pageSize: 20, size: 'small', showSizeChanger: false }}
         scroll={{ x: 760 }}
         columns={[
           {

@@ -181,10 +181,10 @@ def test_download_only_registered_completed_untampered(client):
     task = client.post(f'/api/v1/sessions/{sid}/messages', json={'content': 'test'}).json()
     tid = task['task_id']
     store = client.app.state.store
-    path = store.root / 'report' / sid / tid / 'report.html'
+    path = store.root / 'script_output' / sid / tid / 'result.csv'
     path.parent.mkdir(parents=True)
-    path.write_text('<html>report</html>')
-    artifact = store.register_artifact(path, tid, sid, 'report')
+    path.write_text('value\n1\n')
+    artifact = store.register_artifact(path, tid, sid, 'table')
     url = f'/api/v1/artifacts/{artifact.artifact_id}/download'
     assert client.get(url).status_code == 409
     store.update_task(tid, status='succeeded')

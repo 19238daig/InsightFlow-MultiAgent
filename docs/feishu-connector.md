@@ -29,7 +29,7 @@ npm.cmd run test:e2e -- feishu.spec.ts
    .\.venv\Scripts\python.exe -m pip install -c requirements.lock lark-oapi==1.7.3
    .\scripts\feishu.ps1 -Action Check
    ```
-3. 在飞书应用后台启用机器人。订阅 `im.message.receive_v1`，开通 `im:message.p2p_msg:readonly` 和 `im:message:send_as_bot`。群聊另需 `im:message.group_at_msg:readonly`，交互卡片另订阅 `card.action.trigger`。报告附件上传可申请 `im:resource:upload`，接收入站文件需按消息资源接口要求开通相应的读取权限。确定可用范围并发布应用版本。[接收消息](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive.md) · [上传文件](https://open.feishu.cn/document/server-docs/im-v1/file/create.md) · [读取资源](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-resource/get.md)
+3. 在飞书应用后台启用机器人。订阅 `im.message.receive_v1`，开通 `im:message.p2p_msg:readonly` 和 `im:message:send_as_bot`。群聊另需 `im:message.group_at_msg:readonly`，交互卡片另订阅 `card.action.trigger`。报告附件使用应用身份权限，在搜索模式为「权限名称」时搜索「获取与上传图片或文件资源」（`im:resource`）。后台如果提供独立的上传权限，也可只开通 `im:resource:upload`。接收入站文件需按消息资源接口要求开通相应的读取权限。确定可用范围并发布应用版本。[接收消息](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive.md) · [上传文件](https://open.feishu.cn/document/server-docs/im-v1/file/create.md) · [读取资源](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-resource/get.md)
 4. 在本机启动连接器，等待出站连接建立，在飞书后台保存长连接订阅。使用 Docker 时先构建基础应用镜像，再启动可选渠道。每个应用只运行一个活动接收进程。
 
    ```powershell
@@ -44,10 +44,36 @@ npm.cmd run test:e2e -- feishu.spec.ts
    ```
 5. 用自己的工作台账号生成绑定码，私聊机器人发送“绑定 空格 绑定码”。网页确认机器人给出的身份尾号后，就可以提问。绑定码有效期十分钟。绑定以应用和租户中的用户为单位；切换工作空间后可以重新绑定，旧绑定的投递将重新校验身份。
 
+## 常驻菜单和交互卡片
+
+在「事件与回调」的事件配置添加 `application.bot.menu_v6`，在回调配置选择长连接并添加「卡片回传交互」`card.action.trigger`。在「机器人 → 机器人自定义菜单」选择悬浮菜单，按下表添加子项。每个子项的响应动作选「推送事件」，填入对应的事件 ID，再创建应用版本并发布。 [飞书菜单事件](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/application-v6/bot/events/menu) · [飞书卡片交互](https://open.feishu.cn/document/feishu-cards/configuring-card-interactions)
+
+| 一级菜单 | 二级菜单 | 事件 ID |
+| --- | --- | --- |
+| 查数据 | 查看数据字段 | `ds_overview` |
+| 查数据 | 沿用上次分析 | `ds_followups` |
+| 做报告 | 用上次结果出报告 | `ds_report_latest` |
+| 做报告 | 选择数据出报告 | `ds_report` |
+| 做报告 | 领取最新报告 | `ds_claim` |
+| 做报告 | 领取历史版本 | `ds_reports` |
+| 做报告 | 修改指定版本 | `ds_revision` |
+| 会话 | 查看最近任务 | `ds_recent` |
+| 会话 | 新建分析会话 | `ds_new` |
+| 会话 | 使用帮助 | `ds_help` |
+
+「沿用上次分析」从当前会话最近一条成功且含分析证据的任务生成追问。「用上次结果出报告」显示所选分析，并在确认后复用它生成 HTML。「领取历史版本」按标题和版本号展示当前会话的报告，选中后尝试投递对应附件。
+
+任务完成后可以展开相关数据和执行步骤。点「接着问」会在同一会话提交新任务，同一个按钮的重复回调复用首次执行。可选筛选目前覆盖已验证的 Olist 客户州分组结果。对旧客户端可在连接器配置设置 `FEISHU_RICH_CARDS=false`，重启后新任务改用兼容卡片。
+
+新版结果卡会渲染答复里的加粗、标题、列表与代码。澄清后生成的追问会参考原问题和本轮已确认的数据，最多显示三条。Olist 结构概览、已保存的数据字段和可编辑排名报告也可提供追问。点按追问时会重新检查数据授权和版本。
+
+如果客户端暂未显示输入框上方的原生菜单，在机器人私聊发送「菜单」，或点击新结果卡底部的「快捷菜单」，即可打开相同的快捷操作。
+
 ## 使用和运维
 
 - 私聊直接输入问题，默认自动选源；发送“新对话”另开会话。绑定后收到的文件进入自己的会话。群内必须 @机器人，业务结论和报告投递到提问人私聊。
 - 生成报告后，引用报告卡片或附件说出修改要求。原版与修订版都能在网页的同一会话中打开。澄清可回复卡片或选择卡片上的来源按钮。引用任务回复发送“取消任务”或“重新运行”会关联原任务。
-- 报告回传优先通过飞书附件。飞书 IM 上传文件上限为 30 MB。设置 `FEISHU_LINKS_ONLY=true` 可让报告只通过工作台交付；设置 `WORKBENCH_PUBLIC_BASE_URL` 为终端可访问的企业 HTTPS 地址后，卡片会附登录后打开的链接。仅有本机地址时，超限报告通过会话标题和版本在工作台查找。网页上传仍使用自己的容量配置。
+- 报告生成后会发送文件到飞书私聊，结果卡也可点「领取报告附件」。私聊回复某份报告的卡片或附件并发送「领取报告」，可以重新领取该版本。直接发送「领取报告」会领取当前对话的最新版。领取复用已生成文件。
+- 飞书 IM 上传文件上限为 30 MB。若卡片提示附件上传权限未生效，请在飞书开放平台为当前机器人开通「获取与上传图片或文件资源」应用身份权限，发布后重新领取。设置 `FEISHU_LINKS_ONLY=true` 可改用工作台交付。设置 `WORKBENCH_PUBLIC_BASE_URL` 为用户可访问的企业 HTTPS 地址后，卡片会附登录后打开的链接。 [飞书上传文件接口](https://open.feishu.cn/document/server-docs/im-v1/file/create)
 - 平台管理员在“飞书机器人”区域查看最近心跳、待投递和待核对数。受理与最终答复独立持久化。发送响应丢失时按照同一 UUID 重试；接近平台去重窗口后进入待核对状态。先核对聊天中是否已经收到，再选择“重投已有结果”。重投不重新调用 Agent。[飞书回复去重规则](https://open.feishu.cn/document/server-docs/im-v1/message/reply.md)
 - 正式启用前用自己的测试租户做一次单聊、群内 @、文件上传、卡片按钮、手机打开报告和撤权验证。模拟环境覆盖内部交付链，真实权限、客户端预览、平台限流和端到端延迟需在该租户测量。

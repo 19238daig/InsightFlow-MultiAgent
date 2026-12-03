@@ -2,6 +2,7 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from types import SimpleNamespace
 
 from src.agentic_memory import FactChange, MemoryPolicy
 from src.config import Settings
@@ -15,6 +16,21 @@ def change(key, value, day, version, request, **extra):
     return dict(scope='project' if key == 'report_top_n' else 'profile',
                 key=key, value=value, effective_from=day, expected_revision=version,
                 request_id=request, reason='Confirmed test setting', **extra)
+
+
+def test_monthly_orders_use_a_complete_range_and_preserve_gaps():
+    from src.memory_trend import METRIC, month_series, trend_request
+    task = SimpleNamespace(parent_task_id=None)
+    request = '生成Olist按购买月统计已交付订单数趋势报告'
+    assert trend_request(request, task, None).query is None
+    assert trend_request(request + '，2020年1月', task, None).query is None
+    assert trend_request(request + '，2020年3月至1月', task, None).query is None
+    assert trend_request(request + '，按城市拆分', task, None) is None
+    query = trend_request(request + '，2020年1月至3月', task, None).query
+    assert (query.start_date, query.end_date) == (date(2020, 1, 1), date(2020, 4, 1))
+    assert query.limit == 3 and query.order_by == 'purchase_month' and not query.descending
+    rows = [{'purchase_month': '2020-03-01', METRIC: 6}, {'purchase_month': '2020-01-01', METRIC: 0}]
+    assert month_series(rows, query) == [('2020-01', 0), ('2020-02', None), ('2020-03', 6)]
 
 
 def test_event_versions_resolve_effective_and_known_at_times(tmp_path, monkeypatch):
@@ -119,6 +135,23 @@ def test_new_session_uses_current_rule_and_reuses_validated_report(governance_ap
         assert {r['event_id'] for r in author.get(root).json()['summaries']} == ids
         assert admin.get(root).json()['summaries'] == []
         assert outsider.get(root).json()['summaries'] == []
+        from src.memory_trend import TREND
+        early = ask(author, '用已验证流程生成2017年1月至2月Olist已交付订单月度趋势报告')
+        assert '尚未通过' in early['final_response'] and not early['result']['report_ids']
+        for months, reuse in [('1月至2月', False), ('2月至7月', False), ('1月至7月', True)]:
+            verb = '用已验证流程' if reuse else '按项目规则'
+            trend = ask(author, f'{verb}生成2017年{months}Olist已交付订单月度趋势报告')
+            constraints = trend['spec']['constraints']
+            assert constraints['semantic_request']['report_kind'] == 'monthly_order_trend'
+            assert constraints['agentic_report']['workflow_id'] == TREND
+            assert bool(constraints['agentic_report']['skill_id']) == reuse
+            assert 'rule_revision' not in constraints['agentic_report']
+            assert constraints['semantic_request']['query']['descending'] is False
+            assert trend['result']['report_ids'] and 'Top' not in trend['final_response']
+        summaries = author.get(root, params={'topic': 'olist 订单趋势'}).json()['summaries']
+        assert len(summaries) == 3 and len(summaries[0]['evidence']) == 2
+        assert all(s['report_kind'] == '月度订单趋势' for s in summaries)
+        assert outsider.get(root, params={'topic': '订单趋势'}).json()['summaries'] == []
         monkeypatch.setattr('src.build_info.source_fingerprint', lambda: 'changed-implementation')
         blocked = ask(author, '用已验证流程生成2017年7月Olist州销售排名报告')
         assert '尚未通过' in blocked['final_response'] and not blocked['result']['report_ids']

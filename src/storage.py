@@ -346,8 +346,7 @@ class Store:
                 query = "SELECT body FROM ds_platform.records WHERE path LIKE 'state/tasks/%%'"
                 params = []
                 if unfinished:
-                    query += " AND NOT (body->>'status' = ANY(%s))"
-                    params.append(sorted(TERMINAL))
+                    query += " AND body->>'status' IN ('queued', 'running')"
                 if session_id is not None:
                     query += " AND body->>'session_id' = %s"
                     params.append(session_id)
@@ -434,7 +433,8 @@ class Store:
             if task['status'] in TERMINAL and changes.get('status', task['status']) != task['status']:
                 return task
             if task['cancel_requested'] and changes.get('status') in {'succeeded', 'waiting_user'}:
-                changes = dict(status='cancelled', stage='cancelled', result=None, final_response=None)
+                changes = dict(status='cancelled', stage='cancelled', result=None, final_response=None,
+                               finished_at=changes.get('finished_at') or utcnow())
             task.update(changes, updated_at=utcnow())
             self.write_json(f'state/tasks/{task_id}.json', task)
             return task

@@ -13,6 +13,7 @@ import {
 import { api, artifactURL } from '../../shared/api/client';
 import type { Artifact, Session, Version } from '../../shared/api/types';
 import { useUI } from '../../shared/state';
+import { useScrollReveal } from '../../shared/useScrollReveal';
 import { Blank, bytes, date, ErrorNotice, errorMessage } from '../../shared/ui';
 export function ReportAttachment({ sid, version, inConversation = true }: {
   sid: string;
@@ -181,18 +182,32 @@ export function ReportsPage({ session }: { session: Session }) {
     root.querySelectorAll('.ds-report-version:not([data-entered])').forEach(row => observer.observe(row));
     return () => observer.disconnect();
   }, [session.session_id, session.report_versions]);
+  const reveal = useScrollReveal<HTMLDivElement>(
+    [session.session_id, session.report_versions?.length],
+    '.ds-report-version',
+  );
+  const attach = (node: HTMLDivElement | null) => {
+    page.current = node;
+    reveal.current = node;
+  };
   return (
-    <div ref={page} className="ds-page-content">
+    <div ref={attach} className="ds-page-content">
       <div className="ds-page-heading">
         <div>
           <h2>文件与报告</h2>
-          <p>按版本保存，每次修改都保留原文件。</p>
+          <p>按版本保存，每次修改都保留原文件；对话中可随时基于任一版本继续修订。</p>
         </div>
-        <Tag>{versions.length} 个版本</Tag>
+        <span className="ds-count-chip">
+          <b>{versions.length}</b> 个版本
+        </span>
       </div>
       {versions.length ? (
         versions.map((v) => (
-          <div key={v.version ?? v.task_id} className="ds-report-version">
+          <div
+            key={v.version ?? v.task_id}
+            className="ds-report-version ds-reveal-item"
+            data-reveal
+          >
             <small className="ds-hint">{date(String(v.created_at ?? ''))}</small>
             <ReportAttachment sid={session.session_id} version={v} inConversation={false} />
           </div>

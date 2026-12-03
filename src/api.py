@@ -18,8 +18,8 @@ from src.schemas import MessageRequest, TaskSpec, utcnow
 from src.services import Services
 from src.storage import Store, StoreError, identifier
 from src.telemetry import summarize_task
-from src.report_catalog import list_report_versions
-from src.api_contracts import (SessionResponse, SessionListResponse, TaskResponse,
+from src.report_catalog import delivered_report_files, list_report_versions
+from src.api_contracts import (ObservationsResponse, SessionResponse, SessionListResponse, TaskResponse,
     AcceptedTaskResponse, ArtifactListResponse, FileListResponse, EventPageResponse, DatabasePreviewResponse)
 
 
@@ -147,13 +147,15 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
                 intent='business_metric', database_source_ids=sources, database_tables=tables,
                 constraints={'business_metric': request.model_dump(), 'database_sources_explicit': True,
                              'database_tables_explicit': True})
-            task = store.create_task(spec, kind='business_metric')
+            task = store.create_task(spec, kind='business_metric', channel='workbench', task_type='metric')
             return dict(task_id=task['task_id'], status=task['status'])
 
-    @application.get(prefix + '/engineering/observations')
-    def observations():
+    @application.get(prefix + '/engineering/observations', response_model=ObservationsResponse)
+    def observations(task_type: str | None = None, route: str | None = None, channel: str | None = None,
+                     status: str | None = None, concurrency: str | None = None):
         from src.engineering import task_observations
-        return task_observations(store)
+        return task_observations(store, task_type=task_type, route=route, channel=channel,
+                                 status=status, concurrency=concurrency)
 
     @application.get(prefix + '/ready')
     def ready():
@@ -481,7 +483,10 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
     def artifacts(task_id: str):
         task = store.get_task(task_id)
         deliverable = task['status'] in {'succeeded', 'waiting_user'}
-        return {'items': [dict(**a.model_dump(), downloadable=deliverable) for a in store.list_artifacts(task_id)]}
+        items = store.list_artifacts(task_id)
+        public_reports = delivered_report_files(task, items)
+        return {'items': [dict(**a.model_dump(), downloadable=deliverable) for a in items
+                          if a.kind not in {'report', 'report_manifest'} or a.artifact_id in public_reports]}
 
     @application.get(prefix + '/artifacts/{artifact_id}/download')
     def download(artifact_id: str):
@@ -489,10 +494,15 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
         task = store.get_task(artifact.task_id)
         if task['status'] not in {'succeeded', 'waiting_user'}:
             raise StoreError('Artifacts from unfinished or unsuccessful tasks are not available for download', 409, 'incomplete_artifact')
-        if artifact.kind == 'report':
+        if artifact.kind in {'report', 'report_manifest'}:
             from src.reporting import ReportService
-            ReportService(store).read_report(TaskSpec.model_validate(task['spec']), artifact_id)
-        elif task['spec'].get('database_source_ids'):
+            report_id = artifact_id
+            if artifact.kind == 'report_manifest':
+                report_id = delivered_report_files(task, store.list_artifacts(task['task_id'])).get(artifact_id)
+                if not report_id:
+                    raise StoreError('该清单所属的报告版本尚未交付。', 409, 'incomplete_artifact')
+            ReportService(store).read_report(TaskSpec.model_validate(task['spec']), report_id)
+        if artifact.kind != 'report' and task['spec'].get('database_source_ids'):
             from src.semantic_graph import authorize_derived_artifact
             authorize_derived_artifact(store, task, artifact)
         from src.chart_svg import chart_csp

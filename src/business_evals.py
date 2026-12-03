@@ -83,7 +83,7 @@ class LiveClient:
         if not(user and password): raise RuntimeError('请设置DS_TEST_USERNAME/DS_TEST_PASSWORD；凭据不会写入验收记录。')
         self.request('auth/login',{'username':user,'password':password})
 
-    def run(self,sid,payload,timeout=480):
+    def run(self,sid,payload,timeout=480,*,record_timeout=False):
         started=time.perf_counter()
         tid=self.request(f'sessions/{sid}/messages',payload)['task_id']
         deadline=time.monotonic()+timeout
@@ -93,8 +93,11 @@ class LiveClient:
                 if task['status'] in TERMINAL: break
                 time.sleep(.35)
             else:
+                if not record_timeout:
+                    raise TimeoutError('验收超时，已请求取消本次验收任务：'+tid)
                 self.request('tasks/'+tid+'/cancel',{})
-                raise TimeoutError('验收超时，已请求取消本次验收任务：'+tid)
+                task = self.request('tasks/'+tid)
+                task['acceptance_timeout'] = True
         except BaseException:
             self.request('tasks/'+tid+'/cancel',{})
             raise
@@ -112,10 +115,25 @@ class LiveClient:
         return response.content
 
 
+def replay_digest(value):
+    payload = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def pairing_key(report):
+    profile = report.get('replay') or {}
+    cases = report.get('cases') or []
+    if not (profile.get('dataset_version') and profile.get('oracle_sha256')
+            and profile.get('start_state') in {'cold', 'warm'} and cases):
+        return None
+    return replay_digest(dict(profile=profile, suite=report['suite_sha256'], models=report['models'],
+        cases=[(case['id'], case.get('semantic_sha256')) for case in cases]))
+
+
 def publish(store,sid,report):
     """Local operator publishes evidence atomically, not client-submitted scores."""
     from src.schemas import TaskSpec,utcnow
-    task=TaskSpec(session_id=sid,request='真实Olist业务验收结果',intent='business_evaluation')
+    task=TaskSpec(session_id=sid,request='真实Olist业务验收结果',intent='business_evaluation', database_source_ids=['olist'])
     with store.lock:
         store.get_session(sid)
         store.create_task(task,kind='business_evaluation')
@@ -126,6 +144,10 @@ def publish(store,sid,report):
 
 
 def business_runs(store):
+    from src.platform_api import task_sources_visible
+    # Legacy runs predate persisted source scopes, but contain Olist SQL truth.
+    if not task_sources_visible({'spec': {'database_source_ids': ['olist']}}):
+        return []
     runs=[]
     for task in store.list_tasks():
         if task.get('kind')!='business_evaluation' or task.get('status')!='succeeded': continue

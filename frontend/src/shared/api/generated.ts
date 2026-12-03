@@ -1354,6 +1354,207 @@ export interface components {
       /** Question */
       question?: string | null;
     };
+    /** ObservationRow */
+    ObservationRow: {
+      /** Elapsed Seconds */
+      elapsed_seconds?: number | null;
+      /** Execution Seconds */
+      execution_seconds?: number | null;
+      /** Queue Seconds */
+      queue_seconds?: number | null;
+      /** First Progress Seconds */
+      first_progress_seconds?: number | null;
+      /** First Content Seconds */
+      first_content_seconds?: number | null;
+      /** Total Tokens */
+      total_tokens?: number | null;
+      /** Input Tokens */
+      input_tokens?: number | null;
+      /** Output Tokens */
+      output_tokens?: number | null;
+      /**
+       * Usage Status
+       * @default unavailable
+       */
+      usage_status: string;
+      /**
+       * Model Calls
+       * @default 0
+       */
+      model_calls: number;
+      /** Agents */
+      agents?: string[];
+      /** Task Id */
+      task_id: string;
+      /** Session Id */
+      session_id?: string | null;
+      /** Category */
+      category: string;
+      /** Task Type */
+      task_type: string;
+      /** Channel */
+      channel: string;
+      /** Status */
+      status: string;
+      /** Route */
+      route: string;
+      /** Route Reason */
+      route_reason: string | null;
+      /** Concurrency */
+      concurrency: string;
+      /** Worker Active Count */
+      worker_active_count: number | null;
+      /** Replay Clients */
+      replay_clients: number | null;
+      /** Failure Stage */
+      failure_stage: string | null;
+      /** Error Code */
+      error_code: string | null;
+      /** Delivery State */
+      delivery_state: string | null;
+      /** Delivery Seconds */
+      delivery_seconds: number | null;
+      /** Stage Seconds */
+      stage_seconds: {
+        [key: string]: number;
+      };
+      /** Checkpoint Count */
+      checkpoint_count: number;
+      /** Cost Usd */
+      cost_usd: number | null;
+      /** Cost Status */
+      cost_status: string;
+      lock_wait: components['schemas']['ObservedLockWait'] | null;
+      /** Node Ready Waits */
+      node_ready_waits: components['schemas']['ObservedNodeWait'][];
+      dependency_chain?: components['schemas']['ObservedDependencyChain'] | null;
+      /** Dependency Chain Reason */
+      dependency_chain_reason?: string | null;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservationWaits */
+    ObservationWaits: {
+      /** Lock Tasks */
+      lock_tasks: number;
+      /** Lock Attempts */
+      lock_attempts: number;
+      /** Process Lock Seconds */
+      process_lock_seconds: number | null;
+      /** Advisory Lock Seconds */
+      advisory_lock_seconds: number | null;
+      node_ready: components['schemas']['ObservedLatency'];
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservationsResponse */
+    ObservationsResponse: {
+      /** Sample Count */
+      sample_count: number;
+      /** Completed */
+      completed: number;
+      /** Success Count */
+      success_count: number;
+      success_latency: components['schemas']['ObservedLatency'];
+      terminal_latency: components['schemas']['ObservedLatency'];
+      /** P50 Seconds */
+      p50_seconds: number | null;
+      /** P95 Seconds */
+      p95_seconds: number | null;
+      /** Statuses */
+      statuses: {
+        [key: string]: number;
+      };
+      /** Model Attempts */
+      model_attempts: number;
+      /** Reported Calls */
+      reported_calls: number;
+      /** Usage Coverage */
+      usage_coverage: number | null;
+      /** Deterministic Count */
+      deterministic_count: number;
+      /** Filters */
+      filters: {
+        [key: string]: string[];
+      };
+      waits: components['schemas']['ObservationWaits'];
+      /** Phases */
+      phases: components['schemas']['ObservedPhase'][];
+      /** Items */
+      items: components['schemas']['ObservationRow'][];
+      /** Scope */
+      scope: string;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservedDependencyChain */
+    ObservedDependencyChain: {
+      /** Seconds */
+      seconds: number;
+      /** Nodes */
+      nodes: components['schemas']['ObservedDependencyNode'][];
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservedDependencyNode */
+    ObservedDependencyNode: {
+      /** Node Id */
+      node_id: string;
+      /** Seconds */
+      seconds: number;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservedLatency */
+    ObservedLatency: {
+      /** Count */
+      count: number;
+      /** P50 Seconds */
+      p50_seconds: number | null;
+      /** P95 Seconds */
+      p95_seconds: number | null;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservedLockWait */
+    ObservedLockWait: {
+      /** Platform Lock Attempts */
+      platform_lock_attempts: number;
+      /** Process Lock Wait Seconds */
+      process_lock_wait_seconds: number;
+      /** Advisory Lock Wait Seconds */
+      advisory_lock_wait_seconds: number;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservedNodeWait */
+    ObservedNodeWait: {
+      /** Node Id */
+      node_id: string | null;
+      /** Attempt Id */
+      attempt_id: string | null;
+      /** Role */
+      role: string | null;
+      /** Ready At */
+      ready_at: string | null;
+      /** Started At */
+      started_at: string | null;
+      /** Seconds */
+      seconds: number;
+    } & {
+      [key: string]: unknown;
+    };
+    /** ObservedPhase */
+    ObservedPhase: {
+      /** Name */
+      name: string;
+      /** Calls */
+      calls: number;
+      /** Seconds */
+      seconds: number;
+    } & {
+      [key: string]: unknown;
+    };
     /** PlanNode */
     PlanNode: {
       /** Node Id */
@@ -1537,6 +1738,8 @@ export interface components {
        * @default 100
        */
       limit: number;
+      /** Comparison */
+      comparison?: 'year_over_year' | null;
     };
     /** SemanticRunRequest */
     SemanticRunRequest: {
@@ -1546,6 +1749,8 @@ export interface components {
        * @default false
        */
       html_report: boolean;
+      /** Report Kind */
+      report_kind?: ('ranking' | 'monthly_order_trend') | null;
     };
     /** SessionListResponse */
     SessionListResponse: {
@@ -2572,6 +2777,7 @@ export interface operations {
       query?: {
         valid_on?: string | null;
         known_at?: string | null;
+        topic?: string;
       };
       header?: never;
       path?: never;
@@ -2740,7 +2946,13 @@ export interface operations {
   };
   observations_api_v1_engineering_observations_get: {
     parameters: {
-      query?: never;
+      query?: {
+        task_type?: string | null;
+        route?: string | null;
+        channel?: string | null;
+        status?: string | null;
+        concurrency?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2753,7 +2965,16 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': unknown;
+          'application/json': components['schemas']['ObservationsResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
         };
       };
     };

@@ -113,11 +113,43 @@ def run_metric_task(task, store, event, cancel_check):
                     release_id=snapshot['semantic_plan']['release_id']))
 
 
+def evidence_definitions(analyses):
+    definitions = []
+    for analysis in analyses:
+        for definition in analysis.metric_definitions.values():
+            if not isinstance(definition, dict):
+                continue
+            plan = definition.get('semantic_plan')
+            items = plan.get('definitions', []) if isinstance(plan, dict) else [definition]
+            for item in items:
+                description = item.get('definition', '')
+                if isinstance(description, str) and description.strip():
+                    label = item.get('name')
+                    definitions.append((f'{label}：' if label else '') + description.strip()[:240])
+    return list(dict.fromkeys(definitions))
+
+
+def explain_verified_analyses(task, store):
+    ids = task.constraints['explain_analysis_ids']
+    definitions = evidence_definitions([store.get_analysis(aid, task.session_id) for aid in ids])
+    if not definitions:
+        raise StoreError('当前结果没有可展示的计算口径。', 409, 'semantic_evidence_missing')
+    return dict(status='completed', final_response='\n'.join(definitions[:4]), analysis_ids=[], report_ids=[],
+                execution_mode='verified_evidence', tool_calls=0)
+
+
 def run_structured_task(task, store, event, cancel_check):
     from src.agent_runtime import TaskRuntime
     from src.semantic_api import SemanticRunRequest
 
     request = SemanticRunRequest.model_validate(task.constraints['semantic_request'])
+    if request.report_kind == 'monthly_order_trend':
+        from src.memory_trend import validate_trend
+        validate_trend(request, store.settings)
+    if release := task.constraints.get('semantic_query_release_sha256'):
+        from src.semantic_governance import SemanticGovernance
+        if digest(SemanticGovernance(store).task_bundle(task, check_actor=True)) != release:
+            raise StoreError('统计口径版本已更新，请重新提问后使用新卡片。', 409, 'semantic_release_changed')
     runtime = TaskRuntime(task, store, event, cancel_check)
     store.update_task(task.task_id, stage='analysis', stages=['understanding', 'analysis'])
     event('agent_assigned', '执行已校验的语义查询', role='main', target='analyst')
@@ -125,11 +157,17 @@ def run_structured_task(task, store, event, cancel_check):
     try:
         snapshot = runtime.database.query_semantic(task, 'olist', request.query, cancel_check)
     except StoreError as exc:
-        if exc.code == 'semantic_period_not_covered':
+        if exc.code in {'semantic_period_not_covered', 'semantic_comparison_unavailable'}:
             return dict(status='waiting_user', final_response=str(exc), report_ids=[], analysis_ids=[])
         raise
     analysis = runtime.record_sql(snapshot)
+    if request.report_kind == 'monthly_order_trend':
+        from src.memory_trend import generate_trend
+        return generate_trend(runtime, request.query, analysis, snapshot)
     definitions = snapshot['semantic_plan']['definitions']
+    if request.query.comparison:
+        from src.semantic_comparison_report import comparison_result
+        return comparison_result(runtime, request, analysis, snapshot)
     report_ids = []
     if not snapshot['row_count']:
         answer = '所选查询范围内没有符合条件的数据。'
@@ -158,6 +196,16 @@ def run_structured_task(task, store, event, cancel_check):
         values = snapshot['scalar_metrics']
         answer = '；'.join(f"{m['name']}：{values[m['id']]} {m['unit']}" if values[m['id']] is not None
                            else f"{m['name']}：没有符合条件的数值" for m in definitions) + '。'
+    elif request.query.customer_states and request.query.dimensions == ['customer_state']:
+        rows = snapshot['preview']
+        answer = '\n'.join(
+            f"{row['customer_state']} · " + '；'.join(
+                f"{m['name']} {row[m['id']]} {m['unit']}" if row[m['id']] is not None else f"{m['name']}无可用值"
+                for m in definitions)
+            for row in rows
+        )
+        if snapshot['row_count'] > len(rows):
+            answer += f'\n共 {snapshot["row_count"]} 组，完整结果可在任务产物中查看。'
     else:
         answer = f'已按所选口径返回 {snapshot["row_count"]} 组结果，可在任务产物中查看结果表。'
     return dict(status='completed', final_response=answer, analysis_ids=runtime.analyses,

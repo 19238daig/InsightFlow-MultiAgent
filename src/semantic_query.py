@@ -20,6 +20,7 @@ class SemanticQuery(BaseModel):
     order_by: str | None = None
     descending: bool = True
     limit: int = Field(default=100, ge=1, le=1000)
+    comparison: Literal['year_over_year'] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')
     def valid(self):
@@ -29,13 +30,21 @@ class SemanticQuery(BaseModel):
             raise ValueError('End date must be later than start date (exclusive)')
         if any(len(s) != 2 or not s.isascii() or not s.isalpha() or s != s.upper() for s in self.customer_states):
             raise ValueError('States must be uppercase two-letter codes')
-        if self.order_by and self.order_by not in [*self.metric_ids, *self.dimensions]:
+        if self.comparison:
+            from src.semantic_comparison import ORDER_COLUMNS, validate_comparison
+            validate_comparison(self)
+            if self.order_by and self.order_by not in ORDER_COLUMNS:
+                raise ValueError('未知同比排序字段。')
+        elif self.order_by and self.order_by not in [*self.metric_ids, *self.dimensions]:
             raise ValueError('Ordering must use a selected metric or dimension')
         return self
 
 
-def compile_query(query: SemanticQuery, bundle=None) -> dict:
+def compile_query(query: SemanticQuery, bundle=None, *, allow_builtin_demo=False) -> dict:
     bundle = bundle or builtin_bundle()
+    if query.comparison:
+        from src.semantic_comparison import compile_comparison
+        return compile_comparison(query, bundle, allow_builtin_demo=allow_builtin_demo)
     definitions = bundle['metrics']
     ontology = bundle['ontology']
     if not set(query.metric_ids) <= definitions.keys():

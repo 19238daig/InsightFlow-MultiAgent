@@ -53,6 +53,18 @@ class Journal:
                 ).fetchone()
             )
 
+    def latest_private_chat(self, event):
+        with self.db.connection() as conn:
+            row = conn.execute(
+                """SELECT body->>'chat' FROM ds_platform.records WHERE starts_with(path,%s)
+                AND body->>'identity'=%s AND body->>'binding_id'=%s AND body->>'group'='false'
+                AND COALESCE(body->>'thread','')='' AND NULLIF(body->>'chat','') IS NOT NULL
+                AND body->>'kind' IN ('question','file','new') AND body ? 'session'
+                ORDER BY (body->>'received')::double precision DESC LIMIT 1""",
+                (ROOT + "in/", event["identity"], event["binding_id"]),
+            ).fetchone()
+            return row[0] if row else None
+
     def heartbeat(self, app, connected, run_id=None):
         self.put(
             "channel",

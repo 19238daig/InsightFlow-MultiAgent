@@ -1,5 +1,8 @@
 """Replay zero-model file queries over loopback HTTP against a disposable, single Worker."""
 import argparse
+import csv
+from decimal import Decimal
+from statistics import mean
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
@@ -27,6 +30,8 @@ def run_group(root, clients, count):
         auto_source_enabled=True, warm_executor=True, worker_concurrency=1, sse_stream_enabled=True)
     app=create_app(settings)
     (workspace/'KB'/'winequality-white.csv').write_text('pH;quality\n3;6\n4;5\n',encoding='utf8')
+    with (workspace/'KB'/'winequality-white.csv').open(encoding='utf8', newline='') as source:
+        expected = mean(Decimal(row['pH']) for row in csv.DictReader(source, delimiter=';'))
     worker=Worker(app.state.store)
     stop=threading.Event()
     def coordinate():
@@ -59,6 +64,7 @@ def run_group(root, clients, count):
                     begin=time.perf_counter()
                     tid=client.post(f'sessions/{sid}/messages',json={'content':'白葡萄酒的平均pH是多少？',
                         'source_mode':'auto'}).raise_for_status().json()['task_id']
+                    app.state.store.update_task(tid, replay_clients=clients)
                     limit=time.monotonic()+90
                     while time.monotonic()<limit:
                         task=client.get('tasks/'+tid).raise_for_status().json()
@@ -66,8 +72,9 @@ def run_group(root, clients, count):
                         time.sleep(.15)
                     telemetry=task['telemetry']
                     row=dict(index=n, start_wave=n<clients, task_id=tid,
-                        correct=task['status']=='succeeded' and '3.500' in (task.get('final_response') or '')
-                                and telemetry['total_tokens']==0,
+                        correct=task['status']=='succeeded' and task.get('final_response') == f'白葡萄酒的平均 pH 值为 {expected:.3f}。'
+                                and telemetry['model_calls']==0 and telemetry['total_tokens']==0,
+                        expected=str(expected), actual=task.get('final_response'),
                         queue_seconds=telemetry.get('queue_seconds'),execution_seconds=telemetry.get('execution_seconds'),
                         content_seconds=telemetry.get('first_content_seconds'),progress_seconds=telemetry.get('first_progress_seconds'),
                         elapsed_seconds=round(time.perf_counter()-begin,3))
