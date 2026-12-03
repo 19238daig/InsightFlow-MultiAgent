@@ -13,7 +13,7 @@ InsightFlow 基于 **React、FastAPI 和 Deep Agents**，支持对 CSV、Excel�
 ## 阅读导航
 
 - [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书智能体机器人](#飞书机器人)
-- [架构与任务流程](#架构与任务流程) · [PostgreSQL](#可选-postgresql) · [评测与可观测性](#评测与可观测性)
+- [Agent 框架与工作流编排](#agent-框架与工作流编排) · [架构与任务流程](#架构与任务流程) · [PostgreSQL](#可选-postgresql) · [评测与可观测性](#评测与可观测性)
 - [故障排查](#故障排查) · [开发与测试](#开发与安全) · [独立演示与源码交付](#本地交付包)
 
 ## 功能
@@ -30,6 +30,16 @@ InsightFlow 基于 **React、FastAPI 和 Deep Agents**，支持对 CSV、Excel�
 
 架构与边界见 [架构说明](docs/ARCHITECTURE.md)。
 
+## Agent 框架与工作流编排
+
+| 框架 | 在项目中的职责 | 实现入口 |
+| --- | --- | --- |
+| **Deep Agents** | 核心 Agent 框架。通过 `create_deep_agent()` 创建主控、数据分析和报告生成 Agent，并为各角色配置模型、提示词和工具。 | [`src/agents.py`](src/agents.py) |
+| **LangGraph** | 可选七角色工作流的调度框架。`StateGraph` 推进外层调度循环，应用层按依赖和预算调度业务节点。启用检查点后，可使用 SQLite 或 PostgreSQL 持久化调度状态。 | [`scheduler.py`](src/workflows/scheduler.py) · [`checkpoints.py`](src/workflows/checkpoints.py) |
+| **FastAPI** | 提供工作台的会话和任务 API，将请求交给任务服务。飞书机器人复用同一套任务服务。 | [`src/api.py`](src/api.py) · [`src/services.py`](src/services.py) |
+
+当前锁定版本为 `deepagents==0.7.30` 和 `langgraph==1.2.16`。默认使用三角色执行路径，设置 `WORKFLOW_V2_ENABLED=true` 后，符合条件的复杂任务可进入七角色工作流。 [依赖锁定](requirements.lock) · [七角色工作流配置](#七角色-dag-工作流)
+
 ## 架构与任务流程
 
 ```mermaid
@@ -42,7 +52,7 @@ flowchart LR
     Queue --> Worker["Worker"]
     Worker --> Route["来源解析与执行路由"]
     Route --> Direct["语义查询与报告快速路径"]
-    Route --> Agents["Deep Agents 与可选 DAG 工作流"]
+    Route --> Agents["Deep Agents 与可选 LangGraph 工作流"]
     Agents --> Tools["知识检索 / 只读 SQL / Docker 沙箱"]
     Direct --> Evidence["已验证分析与版本化报告"]
     Tools --> Evidence
