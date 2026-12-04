@@ -299,7 +299,7 @@ class Store:
             session = self.get_session(spec.session_id)
             if metadata.get('kind', spec.intent) in {'message', 'business_metric', 'semantic_query'}:
                 from src.semantic_governance import SemanticGovernance
-                spec = SemanticGovernance(self).pin(spec)
+                spec = SemanticGovernance.for_task(self, spec).pin(spec)
             limit = self.settings.workspace_daily_task_limit
             if limit and metadata.get('kind', spec.intent) not in {'profile', 'kb_index', 'kb_refresh'}:
                 scope = session.get('workspace_id', 'default')

@@ -27,7 +27,7 @@ REF_KEYS=('query_id','source_id','scope_fingerprint','metadata_artifact_id','res
 def check_semantic_mapping(description, plan):
     tables = {table['qualified_name']: table for table in description['tables']}
     available = {name + '.' + c['name'] for name, table in tables.items() for c in table['columns']}
-    keys = {'olist.orders': 'PRIMARY KEY (order_id)', 'olist.customers': 'PRIMARY KEY (customer_id)',
+    keys = {'support.closed_tickets':'PRIMARY KEY (ticket_id)', 'olist.orders': 'PRIMARY KEY (order_id)', 'olist.customers': 'PRIMARY KEY (customer_id)',
             'olist.order_items': 'PRIMARY KEY (order_id, order_item_id)',
             'olist.order_payments': 'PRIMARY KEY (order_id, payment_sequential)'}
     if not set(plan['columns']) <= available or any(
@@ -94,7 +94,7 @@ class DatabaseService:
         # Omission authorizes the source's visible tables; an explicitly empty
         # selection authorizes none. Clearing a table picker must never widen it.
         if source_id in selections:
-            chosen={name if '.' in name else 'olist.'+name for name in selections[source_id]}
+            chosen={name if '.' in name else ('support.' if source_id=='support' else 'olist.')+name for name in selections[source_id]}
             if not chosen.issubset(visible):
                 raise StoreError('选择的数据库表不存在或当前身份不可访问。',403,'database_table_not_allowed')
             visible &= chosen
@@ -104,14 +104,14 @@ class DatabaseService:
         # Reuse the exact query policy/snapshot path; no alternate SQL shortcut.
         if not isinstance(limit,int) or not 1<=limit<=200:
             raise StoreError('预览行数必须在1至200。',422,'invalid_preview_limit')
-        if table.startswith('olist.'):
-            table=table[6:]
+        schema='support' if source_id=='support' else 'olist'
+        table=table.removeprefix(schema+'.')
         identifier(table)
         from src.semantic_governance import SemanticGovernance
-        if source_id == 'olist' and SemanticGovernance(self.store).state().get('enforced'):
+        if source_id == 'support' or source_id == 'olist' and SemanticGovernance(self.store,source_id).state().get('enforced'):
             raise StoreError('认证模式保持可查看字段目录，原始行预览需使用授权的探索数据源。',403,'semantic_preview_disabled')
         return self.query_batch(task, source_id, [
-            {'sql': f'SELECT * FROM olist."{table}" LIMIT {limit}', 'purpose': 'preview'}],
+            {'sql': f'SELECT * FROM {schema}."{table}" LIMIT {limit}', 'purpose': 'preview'}],
             cancel_check, _preview=True)[0]
 
     def query(self,task,source_id,sql,params=None,cancel_check=None,*,purpose='analysis'):
@@ -121,7 +121,7 @@ class DatabaseService:
         from src.semantic_catalog import require_source
         from src.semantic_governance import SemanticGovernance
         require_source(source_id)
-        governance = SemanticGovernance(self.store)
+        governance = SemanticGovernance(self.store, 'support' if source_id == 'support' else 'olist')
         bundle = governance.task_bundle(task, check_actor=True)
         compiled = governance.compile(query, bundle)
         plan = {key: value for key, value in compiled.items() if key not in {'sql', 'params'}}
@@ -141,7 +141,7 @@ class DatabaseService:
             from src.source_selection import verify_bound
             verify_bound(self.store, task)
         from src.semantic_governance import SemanticGovernance
-        governance = SemanticGovernance(self.store)
+        governance = SemanticGovernance(self.store, 'support' if source_id == 'support' else 'olist')
         if not _preview:
             governance.require_compiled(task, source_id, _compiled_semantic)
         if not isinstance(queries,list) or not 1<=len(queries)<=20:
@@ -169,7 +169,7 @@ class DatabaseService:
                         check_semantic_mapping(description, _compiled_semantic)
                         start = _compiled_semantic['query']['start_date']
                         end = _compiled_semantic['query']['end_date']
-                        if start or end:
+                        if source_id == 'olist' and (start or end):
                             comparison = _compiled_semantic.get('comparison')
                             if comparison:
                                 connection.execute("SELECT pg_catalog.set_config('TimeZone',%s,true)",

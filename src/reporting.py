@@ -23,7 +23,7 @@ from PIL import Image
 from src.chart_svg import CHART_RENDERING, chart_csp, inline_svg, interaction_script
 from src.report_titles import report_content_title, usable_report_title
 
-from src.answers import identifier_tokens, unbound_numbers
+from src.answers import bound_metric_value, format_metric_value, identifier_tokens, metric_unit, unbound_numbers
 from src.text_guard import CN_NUMBER, NUMERIC_LEXEME, TOKEN
 
 
@@ -253,7 +253,10 @@ class ReportService:
                 self.store.resolve_artifact(artifact_id)
             # Store validates the originating task. A report must additionally
             # retain authorization under its own current source/table selection.
-            self._database_snapshots(task, analysis, refresh=True)
+            snapshots = self._database_snapshots(task, analysis, refresh=True)
+            if snapshots:
+                from src.answer_requirements import verify_sql_bindings
+                verify_sql_bindings(analysis, snapshots)
             result.append(analysis)
         return result
 
@@ -338,7 +341,8 @@ class ReportService:
     def _metric(self, aid, key, analyses):
         if aid not in analyses or key not in analyses[aid].metrics:
             raise NeedAnalysis(f'缺少已验证指标：{aid}:{key}，请补充分析后再次生成报告。', 'missing_metric')
-        return self._clean(exact(analyses[aid].metrics[key]))
+        analysis = analyses[aid]
+        return self._clean(format_metric_value(analysis.metrics[key], metric_unit(analysis, key)))
 
     def _prose(self, value, analyses):
         if not isinstance(value, str):
@@ -357,7 +361,14 @@ class ReportService:
             raise NeedAnalysis('报告文字包含未绑定数值：' + '、'.join(offenders[:6]) +
                 '；统计数值请改用 metric_refs 或指标占位符引用已验证指标，'
                 '数据中真实存在的年份、分组名、列名等标识可直接书写。', 'unbound_prose')
-        return self._clean(TOKEN.sub(lambda m: self._metric(m[1], m[2], analyses), value))
+        def replace(match):
+            if match[1] not in analyses or match[2] not in analyses[match[1]].metrics:
+                raise NeedAnalysis(f'缺少已验证指标：{match[1]}:{match[2]}，请补充分析后再次生成报告。', 'missing_metric')
+            try:
+                return bound_metric_value(value, match, analyses[match[1]])
+            except StoreError as exc:
+                raise NeedAnalysis(str(exc), 'invalid_metric_unit') from exc
+        return self._clean(TOKEN.sub(replace, value))
 
     def _default_summary(self, analyses, request=''):
         """State registered results without deriving statistics in the renderer.
@@ -405,7 +416,8 @@ class ReportService:
             return boundary + '\n'.join(facts[:3])
         records.sort(key=lambda item: self._conclusion_relevance(item, request), reverse=True)
         for item in records[:3]:
-            facts.append(self._clean(f"{item['label']}为{exact(item['value'])}。"))
+            rendered = format_metric_value(item['value'], item['unit'])
+            facts.append(self._clean(f"{item['label']}为{rendered}。"))
         if facts:
             return boundary + '\n'.join(facts)
         if any(any(ref.get('source_type') == 'material' for ref in a.kb_refs) for a in analyses):

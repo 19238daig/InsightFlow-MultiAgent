@@ -22,7 +22,7 @@ from src.workflows.budget import WorkflowBudget
 from src.build_info import source_fingerprint
 
 
-def prepare(store, case, sid):
+def prepare(store, case, sid, *, bind_rule=False):
     from src.data import DataService
     files = []
     if 'values' in case:
@@ -38,7 +38,7 @@ def prepare(store, case, sid):
         path=store.root/'KB'/'rules.md'
         path.write_text(case['fact'],encoding='utf-8')
         rule = store.register_file(path,path.name,None,source='kb')
-        if case['category']=='policy_sql_report':
+        if case['category']=='policy_sql_report' or bind_rule and case['category']=='rag':
             files.append(rule['file_id'])
         from src.knowledge_index import KnowledgeIndex
         KnowledgeIndex(store).refresh(sid)
@@ -249,14 +249,28 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live',action='store_true')
     parser.add_argument('--export-cases',type=Path)
-    parser.add_argument('--only',default='metric-positive-sum,sql-gmv-1,file-positive-dispersion,rag-0,report-0,clarify-0')
+    parser.add_argument('--only')
     parser.add_argument('--variants',default='legacy,five,seven')
     parser.add_argument('--repetitions',type=int,default=1)
     parser.add_argument('--paired-order', action='store_true', help='Run each case across variants consecutively and alternate variant order.')
+    parser.add_argument('--product', action='store_true',
+                        help='Use Services.submit and the normal Worker dispatch. Defaults to the frozen portfolio pairs.')
+    parser.add_argument('--quality-gate', action='store_true',
+                        help='Require the complete, unchanged 12-case live comparison and the default-path release threshold.')
     parser.add_argument('--max-total-tokens',type=int,default=2000000)
     parser.add_argument('--initial-used-tokens',type=int,default=0)
     parser.add_argument('--timeout',type=int,default=300)
     args=parser.parse_args()
+    if args.quality_gate and (not args.product or not args.live or args.only or args.repetitions != 1):
+        parser.error('--quality-gate needs --product --live and the full frozen case set')
+    if args.product:
+        portfolio=json.loads((ROOT/'config/benchmarks/portfolio-v1.json').read_text(encoding='utf-8'))
+        if args.only is None:
+            args.only=','.join(portfolio['live_cases'])
+        args.variants='legacy,seven'
+        args.paired_order=True
+    elif args.only is None:
+        args.only='metric-positive-sum,sql-gmv-1,file-positive-dispersion,rag-0,report-0,clarify-0'
     cases=[*business_cases(),regional_workflow_case()]
     if args.export_cases:
         args.export_cases.write_text(json.dumps({'version':'business-v3','scope':'synthetic','cases':cases},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -284,7 +298,8 @@ def main():
     global_budget.on_change=persist_budget
     persist_budget(global_budget.snapshot())
     manifest=dict(run_id=root.name,started_at=utcnow(),implementation_fingerprint=source_fingerprint(),
-        scoring_version='business-v3-bound-evidence',
+        scoring_version='business-v4-scoped-rag' if args.product else 'business-v3-bound-evidence',
+        quality_gate=args.quality_gate,
         case_set_sha256=hashlib.sha256(json.dumps(cases,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
         models={p:getattr(source,p+'_model') for p in ['main','analyst','report']},
         specialist_models={p:getattr(source,p+'_model') for p in ['planner','retriever','sql_analyst','verifier']},
@@ -292,10 +307,15 @@ def main():
             main_temperature=source.main_temperature,analyst_temperature=source.analyst_temperature,
             report_temperature=source.report_temperature,analyst_enable_thinking=False,
             main_enable_thinking=source.main_enable_thinking,report_enable_thinking=source.report_enable_thinking),
-        scope='live_synthetic_business',case_ids=[c['id'] for c in cases],variants=variants,
+        scope='live_synthetic_business',routing_mode='product_worker' if args.product else 'forced_diagnostic',
+        case_ids=[c['id'] for c in cases],variants=variants,
         execution_order='paired_alternating' if args.paired_order else 'seeded_shuffle',
         planned_order=[dict(repetition=r, case_id=case['id'], variant=variant) for r, case, variant in jobs],
         total_token_cap=args.max_total_tokens,initial_used_tokens=args.initial_used_tokens,
+        execution_environment=dict(worker='single_process',concurrency=1,
+            workspace='fresh_per_variant', interpreter='shared_between_cases'),
+        fixtures={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in
+            ('src/acceptance_suite.py','src/eval_database.py','scripts/eval_full.py','scripts/product_comparison.py')},
         repetitions=args.repetitions,all_cases=len(business_cases())+1,prices='provider_overrides_or_unknown')
     (root/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
     from src.eval_database import synthetic_postgres
@@ -317,12 +337,25 @@ def main():
                 workflow_checkpoint_backend='sqlite',embedding_backend='local',kb_background_indexing=False,
                 model_streaming_enabled=False,main_max_output_tokens=4096,analyst_max_output_tokens=8192,
                 report_max_output_tokens=8192,analyst_enable_thinking=False,workflow_timeout_seconds=args.timeout)
+            values.update(worker_mode='single', llm_fallbacks='', otel_endpoint='', db_restricted_password='',
+                          sandbox_shared_volume='', workflow_fast_paths=True, auto_source_workspaces='',
+                          db_admin_password='', platform_db_password='')
             store=Store(Settings(**values,_env_file=None))
-            row=run_case(store,case,global_budget,variant,oracle,args.timeout)
+            from scripts.product_comparison import product_case, publish
+            try:
+                row=(product_case if args.product else run_case)(store,case,global_budget,variant,oracle,args.timeout)
+            except Exception as exc:
+                row=dict(case_id=case['id'], family=case['family'], category=case['category'], split=case['split'],
+                         variant=variant, passed=False, failures=['case_error: '+type(exc).__name__],
+                         latency_seconds=None, phases=[])
+                from src.secrets_text import redact_text
+                (workspace/'case-error.txt').write_text(redact_text(str(exc),store.settings),encoding='utf-8')
             row['repetition']=r
             rows.append(row)
             with (root/'results.jsonl').open('a',encoding='utf-8') as stream:
                 stream.write(json.dumps(row,ensure_ascii=False)+'\n')
+            if args.product:
+                publish(root, manifest, rows, 'in_progress')
             (root/'budget.json').write_text(json.dumps(global_budget.snapshot(),indent=2),encoding='utf-8')
             print(f'{variant}/{case["id"]}/{r}: {"PASS" if row["passed"] else "FAIL"}; total_tokens={global_budget.tokens}',flush=True)
     summary=dict(executed=len(rows),requested=len(jobs),passed=sum(x['passed'] for x in rows),
@@ -330,8 +363,16 @@ def main():
         source_unchanged=manifest['implementation_fingerprint']==source_fingerprint(),
         budget=global_budget.snapshot(),not_run=len(jobs)-len(rows),stop_reason=stop_reason)
     (root/'summary.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
+    if args.product:
+        from scripts.product_comparison import publish, quality_gate
+        comparison = publish(root, manifest, rows, stop_reason)
+        if args.quality_gate:
+            gate = quality_gate(comparison['cases'], source_unchanged=summary['source_unchanged'])
+            (root/'quality-gate.json').write_text(json.dumps(gate, indent=2), encoding='utf-8')
+            print(json.dumps(gate)); print('Evidence directory:',root)
+            return int(not gate['passed'])
     print(json.dumps(summary,indent=2)); print('Evidence directory:',root)
 
 
 if __name__=='__main__':
-    main()
+    sys.exit(main())

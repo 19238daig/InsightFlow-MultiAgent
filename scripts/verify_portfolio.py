@@ -26,11 +26,14 @@ def preview_live(manifest):
     from src.acceptance_suite import business_cases, regional_workflow_case
 
     available = {case['id']: case for case in [*business_cases(), regional_workflow_case()]}
-    selected = [available[key] for key in manifest['live_cases']]
+    requested = set(manifest['live_cases'])
+    if requested - available.keys() or len(requested) != len(manifest['live_cases']):
+        raise ValueError('Invalid live case list')
+    selected = [case for key, case in available.items() if key in requested]
     return dict(status='planned_only', paid_model_calls=0, variants=manifest['live_variants'],
                 planned_runs=len(selected) * len(manifest['live_variants']),
                 maximum_followup_runs=sum(bool(case.get('followup')) for case in selected) * len(manifest['live_variants']),
-                case_set_sha256=hashlib.sha256(json.dumps(selected, sort_keys=True).encode('utf-8')).hexdigest(),
+                case_set_sha256=hashlib.sha256(json.dumps(selected, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
                 cases=[dict(id=case['id'], category=case['category'], followup=bool(case.get('followup')))
                        for case in selected])
 

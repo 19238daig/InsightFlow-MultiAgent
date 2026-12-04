@@ -56,6 +56,6 @@
 
 [`portfolio-v1.json`](../config/benchmarks/portfolio-v1.json) 固定了 12 个复杂任务及 `legacy`、`seven` 两种执行路径。`--live-plan` 核对用例、预期执行次数、可能触发的追问次数和用例指纹。双路径计划至少各执行一次时，共 24 次首轮，初始报告通过后最多新增 6 次连续修订。
 
-确认供应商、总 Token 预算和已用额度后，可将计划中的 ID 传给 [`eval_full.py`](../scripts/eval_full.py) 的 `--only`，使用 `--variants legacy,seven --paired-order --repetitions 1`。实际调用需要显式指定 `--live` 和 `--max-total-tokens`。同一案例的两条路径连续执行，每对交换运行顺序，运行清单记录用例、模型参数、计划顺序和预算，用量摘要可通过现有导出脚本整理。 [模型评测入口](../scripts/eval_full.py) · [聚合摘要导出](../scripts/publish_eval_summary.py)
+正常产品路由使用 `eval_full.py --product --live`，同时传入累计上限 `--max-total-tokens` 和此前已用额度 `--initial-used-tokens`。它通过 Services 提交任务，由 Worker 分派，在同一道题上交替执行两个配置。省略 `--product` 会进入强制编排诊断路径。两者分别记录。首轮真实产品对照已使用预算记账量 288,348 Token。[首轮结果与具体限制](enterprise-acceptance.md) · [模型评测入口](../scripts/eval_full.py)
 
 完成后按相同样本比较正确性、耗时中位数、每题模型调用数及 Token，并保留失败和中止记录。只有完整配对才能进入配对差值统计。零付费回归检查的是系统行为和业务契约，真实供应商的准确率和时延以另行执行的对照为准。

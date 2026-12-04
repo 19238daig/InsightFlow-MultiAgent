@@ -5,14 +5,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from src.semantic_catalog import builtin_bundle, digest
 from src.storage import StoreError
 
-Metric = Literal['delivered_order_count', 'delivered_item_gmv', 'delivered_freight_total',
-                 'delivered_payment_total', 'delivered_customer_count', 'delivered_item_aov']
-Dimension = Literal['customer_state', 'purchase_month']
+Dimension = Literal['customer_state', 'purchase_month', 'queue', 'closed_month']
 
 
 class SemanticQuery(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    metric_ids: list[Metric] = Field(min_length=1, max_length=6)
+    metric_ids: list[str] = Field(min_length=1, max_length=6)
     dimensions: list[Dimension] = Field(default_factory=list, max_length=2)
     start_date: date | None = None
     end_date: date | None = None
@@ -22,8 +20,19 @@ class SemanticQuery(BaseModel):
     limit: int = Field(default=100, ge=1, le=1000)
     comparison: Literal['year_over_year'] | None = Field(default=None, exclude_if=lambda value: value is None)
 
+    source_id: Literal['olist','support'] = Field(default='olist', exclude_if=lambda v: v == 'olist')
+    policy_as_of: date | None = Field(default=None, exclude_if=lambda v: v is None)
+    queues: list[str] = Field(default_factory=list, max_length=40, exclude_if=lambda v: not v)
+
     @model_validator(mode='after')
     def valid(self):
+        catalog = builtin_bundle(self.source_id)
+        if not set(self.metric_ids) <= catalog['metrics'].keys() or not set(self.dimensions) <= catalog['ontology']['dimensions'].keys():
+            raise ValueError('所选指标或维度不在领域目录中')
+        if self.source_id == 'olist' and (self.policy_as_of or self.queues):
+            raise ValueError('售后筛选只能用于工单域')
+        if self.source_id == 'support' and (self.customer_states or self.comparison):
+            raise ValueError('售后不支持此筛选或比较')
         if len(set(self.metric_ids)) != len(self.metric_ids) or len(set(self.dimensions)) != len(self.dimensions):
             raise ValueError('Duplicate metrics or dimensions')
         if self.start_date and self.end_date and self.start_date >= self.end_date:
@@ -41,7 +50,12 @@ class SemanticQuery(BaseModel):
 
 
 def compile_query(query: SemanticQuery, bundle=None, *, allow_builtin_demo=False) -> dict:
-    bundle = bundle or builtin_bundle()
+    bundle = bundle or builtin_bundle(query.source_id)
+    if bundle['ontology']['source_id'] != query.source_id:
+        raise StoreError('查询与口径发布域不一致。',403,'semantic_domain_mismatch')
+    if query.source_id == 'support':
+        from src.semantic_support import compile_support
+        return compile_support(query,bundle)
     if query.comparison:
         from src.semantic_comparison import compile_comparison
         return compile_comparison(query, bundle, allow_builtin_demo=allow_builtin_demo)

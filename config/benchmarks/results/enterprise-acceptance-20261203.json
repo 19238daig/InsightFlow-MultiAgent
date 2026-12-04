@@ -1,0 +1,2040 @@
+{
+  "date": "2026-12-03",
+  "source": "synthetic except historical Feishu receipts",
+  "baseline": {
+    "version": "portfolio-v1",
+    "source_unchanged": true,
+    "planned": 24,
+    "attempted": 24,
+    "passed": 24,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "paid_model_calls": 0,
+    "implementation_sha256": "763c610744bbd727be73cb73c7924d26530397460d65ff3d6913ef6a3def8ecd",
+    "manifest_sha256": "cff1fbdfd5d84351c49b439bb2335f9769ba73453d4dfc8952e5ec0903ae7625",
+    "cases": [
+      {
+        "id": "source-history",
+        "group": "source",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 0.978
+      },
+      {
+        "id": "source-file",
+        "group": "source",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 1.275
+      },
+      {
+        "id": "source-confirm",
+        "group": "source",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 0.796
+      },
+      {
+        "id": "source-document",
+        "group": "source",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 0.563
+      },
+      {
+        "id": "source-catalog",
+        "group": "source",
+        "mode": "postgres",
+        "status": "passed",
+        "pytest_seconds": 6.954
+      },
+      {
+        "id": "source-report-scope",
+        "group": "source",
+        "mode": "postgres",
+        "status": "passed",
+        "pytest_seconds": 24.538
+      },
+      {
+        "id": "sql-compiled-scope",
+        "group": "sql",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 0.006
+      },
+      {
+        "id": "sql-mixed-grains",
+        "group": "sql",
+        "mode": "postgres",
+        "status": "passed",
+        "pytest_seconds": 4.961
+      },
+      {
+        "id": "sql-yoy-oracle",
+        "group": "sql",
+        "mode": "postgres",
+        "status": "passed",
+        "pytest_seconds": 5.996
+      },
+      {
+        "id": "sql-yoy-release",
+        "group": "sql",
+        "mode": "postgres",
+        "status": "passed",
+        "pytest_seconds": 11.966
+      },
+      {
+        "id": "sql-release-trace",
+        "group": "sql",
+        "mode": "postgres",
+        "status": "passed",
+        "pytest_seconds": 20.681
+      },
+      {
+        "id": "sql-workflow-evidence",
+        "group": "sql",
+        "mode": "scripted_model",
+        "status": "passed",
+        "pytest_seconds": 3.718
+      },
+      {
+        "id": "report-targeted-section",
+        "group": "report",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 3.264
+      },
+      {
+        "id": "report-title-inheritance",
+        "group": "report",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 4.543
+      },
+      {
+        "id": "report-invalid-layout",
+        "group": "report",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 1.538
+      },
+      {
+        "id": "report-noop",
+        "group": "report",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 1.961
+      },
+      {
+        "id": "report-content-title",
+        "group": "report",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 1.02
+      },
+      {
+        "id": "report-access-scope",
+        "group": "report",
+        "mode": "deterministic",
+        "status": "passed",
+        "pytest_seconds": 1.51
+      },
+      {
+        "id": "feishu-card",
+        "group": "feishu",
+        "mode": "simulated_feishu",
+        "status": "passed",
+        "pytest_seconds": 0.002
+      },
+      {
+        "id": "feishu-menu",
+        "group": "feishu",
+        "mode": "simulated_feishu",
+        "status": "passed",
+        "pytest_seconds": 0.002
+      },
+      {
+        "id": "feishu-ingress",
+        "group": "feishu",
+        "mode": "simulated_feishu",
+        "status": "passed",
+        "pytest_seconds": 0.002
+      },
+      {
+        "id": "feishu-file-name",
+        "group": "feishu",
+        "mode": "simulated_feishu",
+        "status": "passed",
+        "pytest_seconds": 0.002
+      },
+      {
+        "id": "feishu-transport",
+        "group": "feishu",
+        "mode": "simulated_feishu",
+        "status": "passed",
+        "pytest_seconds": 0.023
+      },
+      {
+        "id": "feishu-olist-end-to-end",
+        "group": "feishu",
+        "mode": "postgres_simulated_feishu",
+        "status": "passed",
+        "pytest_seconds": 29.104
+      }
+    ]
+  },
+  "live_product": {
+    "manifest": {
+      "routing_mode": "product_worker",
+      "models": {
+        "main": "deepseek-v4.1-flash",
+        "analyst": "deepseek-v4.1-flash",
+        "report": "kimi-k3"
+      },
+      "case_set_sha256": "f99992a245d85c9cb5639e016942e089b00f84928acc9f4b067b7b8d8c4e7c4f",
+      "scoring_version": "business-v3-bound-evidence",
+      "implementation_fingerprint": "de080165a0b93e7701e0a6020a73af22e78b23af6e2050805a298add3cf124ba",
+      "model_options": {
+        "main_max_output_tokens": 4096,
+        "analyst_max_output_tokens": 8192,
+        "report_max_output_tokens": 8192,
+        "main_temperature": 0.1,
+        "analyst_temperature": 0.1,
+        "report_temperature": 0.1,
+        "analyst_enable_thinking": false,
+        "main_enable_thinking": false,
+        "report_enable_thinking": false
+      },
+      "execution_order": "paired_alternating"
+    },
+    "budget": {
+      "model_calls": 37,
+      "accounted_tokens": 288348,
+      "reserved_tokens": 0,
+      "tool_calls": 39,
+      "unknown_usage_calls": 4,
+      "token_budget": 300000,
+      "max_model_calls": 10000,
+      "accounting": "actual_or_conservative_estimate"
+    },
+    "provider_reported_tokens": 172995,
+    "counts": {
+      "failed": 7,
+      "not_run": 17
+    },
+    "stop_reason": "token_budget",
+    "groups": {
+      "legacy": {
+        "counts": {
+          "failed": 3,
+          "not_run": 9
+        },
+        "latency_samples": 3,
+        "p50_seconds": 12.222,
+        "p95_seconds": 21.016
+      },
+      "seven": {
+        "counts": {
+          "failed": 4,
+          "not_run": 8
+        },
+        "latency_samples": 4,
+        "p50_seconds": 20.0185,
+        "p95_seconds": 29.992
+      }
+    },
+    "pairs": [
+      {
+        "repetition": 0,
+        "case_id": "report-9",
+        "seconds_seven_minus_legacy": -2.767,
+        "same_observed_route": false
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-0",
+        "seconds_seven_minus_legacy": 9.566,
+        "same_observed_route": false
+      },
+      {
+        "repetition": 0,
+        "case_id": "rag-4",
+        "seconds_seven_minus_legacy": 0.207,
+        "same_observed_route": true
+      }
+    ],
+    "route_comparison_scope": "outer dispatcher, execution mode and ordered started nodes, reconstructed from frozen task events",
+    "cases": [
+      {
+        "repetition": 0,
+        "case_id": "report-9",
+        "variant": "legacy",
+        "status": "failed",
+        "seconds": 21.016,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            []
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.036,
+            "queue_seconds": 0.017,
+            "source_ms": 19.26,
+            "input_tokens": 38392,
+            "output_tokens": 665,
+            "stages": [
+              {
+                "name": "task.source_selection",
+                "seconds": 0.04705
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 0.038714
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 8.5e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.005341
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.12243
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.00367
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.013636
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.5e-05
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.02119
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 5e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.004962
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.01726
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.024178
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 5.7e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006675
+              },
+              {
+                "name": "dataset_parse",
+                "seconds": 0.001919
+              },
+              {
+                "name": "dataset_analysis",
+                "seconds": 0.056077
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.074583
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.079286
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.007519
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.011518
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.016454
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.023605
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.031704
+              },
+              {
+                "name": "tool_call",
+                "seconds": 8.099287
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.01738
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.016053
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.02241
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.008001
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.016513
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.010836
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.015834
+              },
+              {
+                "name": "tool_call",
+                "seconds": 2.762776
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.017117
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.024379
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 20.847474
+              },
+              {
+                "name": "task.execute",
+                "seconds": 20.856678
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 39057,
+        "missing_usage_calls": 1,
+        "model_calls": 6,
+        "failures": [
+          "任务状态：failed",
+          "指标不符：amount_sum",
+          "未交付报告"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-9",
+        "variant": "seven",
+        "status": "failed",
+        "seconds": 18.249,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            [
+              [
+                "calc_amount_sum",
+                "analyst"
+              ],
+              [
+                "verify_sum",
+                "verifier"
+              ],
+              [
+                "build_report",
+                "report_designer"
+              ]
+            ]
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.05,
+            "queue_seconds": 0.025,
+            "source_ms": 15.26,
+            "input_tokens": 27375,
+            "output_tokens": 1233,
+            "stages": [
+              {
+                "name": "task.source_selection",
+                "seconds": 0.056237
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 5.3e-05
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 6.9e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.00682
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.018902
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.003102
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.011189
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.1e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.006017
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001828
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006476
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.004425
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.012719
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.8e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.008574
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.004712
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.009796
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 5.7e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.005858
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.017058
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001402
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006802
+              },
+              {
+                "name": "dataset_parse",
+                "seconds": 0.0019
+              },
+              {
+                "name": "dataset_analysis",
+                "seconds": 0.067276
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.093093
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.098575
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.014949
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.012381
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.018401
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.012152
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.017504
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.219286
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.007729
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.012842
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.009424
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.013873
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.020973
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.02618
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.00974
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.014508
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.003628
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.008609
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.16404
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.007808
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.011985
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.022634
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.013589
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.018037
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 1.430916
+              },
+              {
+                "name": "tool_call",
+                "seconds": 15.873142
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 18.112247
+              },
+              {
+                "name": "task.execute",
+                "seconds": 18.11854
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 28608,
+        "missing_usage_calls": 1,
+        "model_calls": 8,
+        "failures": [
+          "任务状态：failed",
+          "指标不符：amount_sum",
+          "未交付报告"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-0",
+        "variant": "seven",
+        "status": "failed",
+        "seconds": 21.788,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            [
+              [
+                "calc_sum",
+                "analyst"
+              ],
+              [
+                "verify_sum",
+                "verifier"
+              ],
+              [
+                "build_report",
+                "report_designer"
+              ]
+            ]
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.036,
+            "queue_seconds": 0.018,
+            "source_ms": 9.01,
+            "input_tokens": 33500,
+            "output_tokens": 1280,
+            "stages": [
+              {
+                "name": "task.source_selection",
+                "seconds": 0.027654
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 4.3e-05
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.9e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.004458
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.032864
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001675
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006965
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.000186
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.011436
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001702
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006743
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.010189
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.015366
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.7e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.006006
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.024151
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.002526
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.009954
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.008902
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.013838
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.6e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.004394
+              },
+              {
+                "name": "dataset_parse",
+                "seconds": 0.001964
+              },
+              {
+                "name": "dataset_analysis",
+                "seconds": 0.057262
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.076852
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.081929
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.008716
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.010044
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.015103
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.023701
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.030842
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 7.988044
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.014433
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.020484
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.016108
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.02346
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.019813
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.026071
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.01167
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.017199
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.003758
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.00859
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.568343
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.008883
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.01388
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.016871
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.010786
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.01526
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 1.456004
+              },
+              {
+                "name": "tool_call",
+                "seconds": 18.416498
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 21.645809
+              },
+              {
+                "name": "task.execute",
+                "seconds": 21.654115
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 34780,
+        "missing_usage_calls": 1,
+        "model_calls": 8,
+        "failures": [
+          "任务状态：failed",
+          "指标不符：amount_sum",
+          "未交付报告"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-0",
+        "variant": "legacy",
+        "status": "failed",
+        "seconds": 12.222,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            []
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.046,
+            "queue_seconds": 0.022,
+            "source_ms": 11.1,
+            "input_tokens": 33164,
+            "output_tokens": 423,
+            "stages": [
+              {
+                "name": "task.source_selection",
+                "seconds": 0.034639
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 5.1e-05
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.6e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.004758
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.016503
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.002733
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.010523
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 2.5e-05
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.017271
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.9e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.004792
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.007976
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.012326
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.2e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.00465
+              },
+              {
+                "name": "dataset_parse",
+                "seconds": 0.001702
+              },
+              {
+                "name": "dataset_analysis",
+                "seconds": 0.050564
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.068081
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.07409
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.015664
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.008759
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.013585
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.012017
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.016835
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.016769
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.007622
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.011732
+              },
+              {
+                "name": "tool_call",
+                "seconds": 9.518783
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.012421
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.008604
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.013175
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 12.091463
+              },
+              {
+                "name": "task.execute",
+                "seconds": 12.097379
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 33587,
+        "missing_usage_calls": 1,
+        "model_calls": 5,
+        "failures": [
+          "任务状态：failed",
+          "指标不符：amount_sum",
+          "未交付报告"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "rag-4",
+        "variant": "legacy",
+        "status": "failed",
+        "seconds": 2.532,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            []
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.035,
+            "queue_seconds": 0.017,
+            "source_ms": 18.2,
+            "input_tokens": 4664,
+            "output_tokens": 139,
+            "stages": [
+              {
+                "name": "task.source_selection",
+                "seconds": 0.043016
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 5.6e-05
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.5e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.005148
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.018861
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001682
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006878
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.009158
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.014363
+              },
+              {
+                "name": "dataset_parse",
+                "seconds": 0.001755
+              },
+              {
+                "name": "dataset_analysis",
+                "seconds": 0.055194
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.109294
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.114244
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.01167
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.161744
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.166143
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.009166
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 2.401793
+              },
+              {
+                "name": "task.execute",
+                "seconds": 2.430281
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 4803,
+        "missing_usage_calls": 0,
+        "model_calls": 1,
+        "failures": [
+          "回答缺少业务知识口径",
+          "回答缺少本轮制度来源"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "rag-4",
+        "variant": "seven",
+        "status": "failed",
+        "seconds": 2.739,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            []
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.037,
+            "queue_seconds": 0.02,
+            "source_ms": 16.54,
+            "input_tokens": 4679,
+            "output_tokens": 143,
+            "stages": [
+              {
+                "name": "task.source_selection",
+                "seconds": 0.040208
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 5.8e-05
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.9e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.004939
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.015211
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.002468
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.008564
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.013755
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.021196
+              },
+              {
+                "name": "dataset_parse",
+                "seconds": 0.003328
+              },
+              {
+                "name": "dataset_analysis",
+                "seconds": 0.100463
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.38845
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.393561
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.011711
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.458548
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.463972
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.011175
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 2.608312
+              },
+              {
+                "name": "task.execute",
+                "seconds": 2.637186
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 4822,
+        "missing_usage_calls": 0,
+        "model_calls": 1,
+        "failures": [
+          "回答缺少业务知识口径",
+          "回答缺少本轮制度来源"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "regional-policy-sql-report",
+        "variant": "seven",
+        "status": "failed",
+        "seconds": 29.992,
+        "route": [
+          [
+            [
+              "deep_agents"
+            ],
+            null,
+            [
+              [
+                "rules_retrieve",
+                "retriever"
+              ],
+              [
+                "freight_sql",
+                "sql_analyst"
+              ]
+            ]
+          ]
+        ],
+        "phases": [
+          {
+            "first_progress_seconds": 0.049,
+            "queue_seconds": 0.027,
+            "source_ms": 114.94,
+            "input_tokens": 25353,
+            "output_tokens": 1985,
+            "stages": [
+              {
+                "name": "database_catalog",
+                "seconds": 0.092921
+              },
+              {
+                "name": "task.source_selection",
+                "seconds": 0.137397
+              },
+              {
+                "name": "task.import_agents",
+                "seconds": 4.5e-05
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 5.4e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.005156
+              },
+              {
+                "name": "agent_build",
+                "seconds": 0.015743
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001287
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006161
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.002269
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.009292
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.4e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.009327
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.011309
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.01714
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.6e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.007694
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 7e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.006519
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.002495
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.009405
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.005786
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.011047
+              },
+              {
+                "name": "database_catalog",
+                "seconds": 0.086048
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.112501
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.117595
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.8e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.005026
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.004338
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.009143
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.4e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.004352
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.003498
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.008117
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.6e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.004835
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001412
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006376
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.021525
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.027046
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.016236
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.023405
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 4.8e-05
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.006183
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.003977
+              },
+              {
+                "name": "tool_call",
+                "seconds": 0.009143
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.407808
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 3.9e-05
+              },
+              {
+                "name": "runtime_init",
+                "seconds": 0.004368
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.001916
+              },
+              {
+                "name": "model_context",
+                "seconds": 0.00814
+              },
+              {
+                "name": "validation_boundary",
+                "seconds": 0.098196
+              },
+              {
+                "name": "tool_call",
+                "seconds": 17.233307
+              },
+              {
+                "name": "task.dispatch",
+                "seconds": 29.767308
+              },
+              {
+                "name": "task.execute",
+                "seconds": 29.774844
+              }
+            ]
+          }
+        ],
+        "reported_tokens": 27338,
+        "missing_usage_calls": 0,
+        "model_calls": 8,
+        "failures": [
+          "任务状态：failed",
+          "2017 年运费占比与独立 SQL 不一致",
+          "2018 年运费占比与独立 SQL 不一致",
+          "未交付跨源复盘报告"
+        ]
+      },
+      {
+        "repetition": 0,
+        "case_id": "regional-policy-sql-report",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-3",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-3",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "sql-gmv-1",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "sql-gmv-1",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "clarify-1",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "clarify-1",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "sql-customers-3",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "sql-customers-3",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-5",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-5",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-7",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "report-7",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "rag-0",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "rag-0",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "sql-payments-2",
+        "variant": "seven",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      },
+      {
+        "repetition": 0,
+        "case_id": "sql-payments-2",
+        "variant": "legacy",
+        "status": "not_run",
+        "seconds": null,
+        "route": [],
+        "phases": [],
+        "reported_tokens": null,
+        "missing_usage_calls": 0,
+        "model_calls": null,
+        "failures": []
+      }
+    ]
+  },
+  "mixed_workload": {
+    "environment": "single Docker host, synthetic requests, no external model",
+    "cells": [
+      {
+        "workers": 1,
+        "clients": 1,
+        "fixture_sha256": "030bf81dfb154ba06da73480b4b8833382bcafbf7c92278c022298a07f41597c",
+        "rows": 3,
+        "passed": true,
+        "latency": {
+          "quick": {
+            "samples": 1,
+            "p50_seconds": 9.585,
+            "p95_seconds": 9.585
+          },
+          "report": {
+            "samples": 1,
+            "p50_seconds": 5.265,
+            "p95_seconds": 5.265
+          },
+          "cancel": {
+            "samples": 1,
+            "p50_seconds": 0.011,
+            "p95_seconds": 0.011
+          }
+        },
+        "peak_queued": 3,
+        "terminal_tasks_per_second": 0.30881293882193744,
+        "overlap": false,
+        "noncancel_first_progress_samples": 2,
+        "noncancel_first_progress_median_seconds": 3.193
+      },
+      {
+        "workers": 1,
+        "clients": 4,
+        "fixture_sha256": "030bf81dfb154ba06da73480b4b8833382bcafbf7c92278c022298a07f41597c",
+        "rows": 12,
+        "passed": true,
+        "latency": {
+          "quick": {
+            "samples": 4,
+            "p50_seconds": 25.23,
+            "p95_seconds": 40.034
+          },
+          "report": {
+            "samples": 4,
+            "p50_seconds": 25.805500000000002,
+            "p95_seconds": 46.52
+          },
+          "cancel": {
+            "samples": 4,
+            "p50_seconds": 0.0125,
+            "p95_seconds": 0.013
+          }
+        },
+        "peak_queued": 9,
+        "terminal_tasks_per_second": 0.25647044022409377,
+        "overlap": false,
+        "noncancel_first_progress_samples": 8,
+        "noncancel_first_progress_median_seconds": 20.740000000000002
+      },
+      {
+        "workers": 1,
+        "clients": 8,
+        "fixture_sha256": "030bf81dfb154ba06da73480b4b8833382bcafbf7c92278c022298a07f41597c",
+        "rows": 24,
+        "passed": true,
+        "latency": {
+          "quick": {
+            "samples": 8,
+            "p50_seconds": 45.5055,
+            "p95_seconds": 82.268
+          },
+          "report": {
+            "samples": 8,
+            "p50_seconds": 51.6215,
+            "p95_seconds": 87.572
+          },
+          "cancel": {
+            "samples": 8,
+            "p50_seconds": 0.014499999999999999,
+            "p95_seconds": 0.135
+          }
+        },
+        "peak_queued": 18,
+        "terminal_tasks_per_second": 0.27170290401156855,
+        "overlap": false,
+        "noncancel_first_progress_samples": 16,
+        "noncancel_first_progress_median_seconds": 43.561
+      },
+      {
+        "workers": 2,
+        "clients": 1,
+        "fixture_sha256": "030bf81dfb154ba06da73480b4b8833382bcafbf7c92278c022298a07f41597c",
+        "rows": 3,
+        "passed": true,
+        "latency": {
+          "quick": {
+            "samples": 1,
+            "p50_seconds": 7.738,
+            "p95_seconds": 7.738
+          },
+          "report": {
+            "samples": 1,
+            "p50_seconds": 5.192,
+            "p95_seconds": 5.192
+          },
+          "cancel": {
+            "samples": 1,
+            "p50_seconds": 0.007,
+            "p95_seconds": 0.007
+          }
+        },
+        "peak_queued": 2,
+        "terminal_tasks_per_second": 0.3757507867074817,
+        "overlap": false,
+        "noncancel_first_progress_samples": 2,
+        "noncancel_first_progress_median_seconds": 4.6855
+      },
+      {
+        "workers": 2,
+        "clients": 4,
+        "fixture_sha256": "030bf81dfb154ba06da73480b4b8833382bcafbf7c92278c022298a07f41597c",
+        "rows": 12,
+        "passed": true,
+        "latency": {
+          "quick": {
+            "samples": 4,
+            "p50_seconds": 10.5875,
+            "p95_seconds": 14.626
+          },
+          "report": {
+            "samples": 4,
+            "p50_seconds": 12.905,
+            "p95_seconds": 21.084
+          },
+          "cancel": {
+            "samples": 4,
+            "p50_seconds": 0.0095,
+            "p95_seconds": 0.071
+          }
+        },
+        "peak_queued": 9,
+        "terminal_tasks_per_second": 0.5626969077732854,
+        "overlap": true,
+        "noncancel_first_progress_samples": 8,
+        "noncancel_first_progress_median_seconds": 10.3735
+      },
+      {
+        "workers": 2,
+        "clients": 8,
+        "fixture_sha256": "030bf81dfb154ba06da73480b4b8833382bcafbf7c92278c022298a07f41597c",
+        "rows": 24,
+        "passed": true,
+        "latency": {
+          "quick": {
+            "samples": 8,
+            "p50_seconds": 20.3145,
+            "p95_seconds": 37.852
+          },
+          "report": {
+            "samples": 8,
+            "p50_seconds": 20.637,
+            "p95_seconds": 42.974
+          },
+          "cancel": {
+            "samples": 8,
+            "p50_seconds": 0.008,
+            "p95_seconds": 0.044
+          }
+        },
+        "peak_queued": 16,
+        "terminal_tasks_per_second": 0.5500864685125574,
+        "overlap": true,
+        "noncancel_first_progress_samples": 16,
+        "noncancel_first_progress_median_seconds": 20.1505
+      }
+    ]
+  },
+  "previous_failover": {
+    "worker_instances": 2,
+    "verified": true,
+    "old_rejected": true,
+    "database_fencing": true,
+    "same_session_fifo": true,
+    "external_models_called": false
+  },
+  "feishu": {
+    "scope": "one existing bound private conversation",
+    "method": "completed delivery records joined to application-owned files read back through Feishu",
+    "versions": [
+      {
+        "version": 4,
+        "bytes": 314684,
+        "sha256_matches_workbench": true
+      },
+      {
+        "version": 5,
+        "bytes": 234752,
+        "sha256_matches_workbench": true
+      }
+    ],
+    "distinct_contents": true,
+    "both_versions_downloaded_by_client_verified": false
+  }
+}

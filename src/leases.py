@@ -228,9 +228,11 @@ class DurableBudget:
             raise ValueError('Invalid reservation')
         with self.store.lock:
             data = self._load()
-            if (data['model_calls'] >= data['max_model_calls'] or
-                    data['accounted_tokens'] + sum(data['pending'].values()) + estimate > data['token_budget']):
-                raise BudgetExceeded('持久工作流模型或 Token 预算已达到上限。')
+            if data['model_calls'] >= data['max_model_calls']:
+                raise BudgetExceeded('已达到模型调用次数上限。', code='model_call_limit')
+            if data['accounted_tokens'] + sum(data['pending'].values()) + estimate > data['token_budget']:
+                code = 'token_limit' if data['accounted_tokens'] >= data['token_budget'] else 'token_reservation_limit'
+                raise BudgetExceeded('剩余 Token 额度不足以继续模型请求。', code=code)
             key = new_id()
             if self.parent:
                 self.parent_reservations[key] = self.parent.reserve(estimate)
@@ -256,7 +258,7 @@ class DurableBudget:
         with self.store.lock:
             data = self._load()
             if data['tool_calls'] >= data['max_tool_calls']:
-                raise BudgetExceeded('持久工作流工具预算已达到上限。')
+                raise BudgetExceeded('已达到共享工具调用上限。', code='tool_call_limit')
             if self.parent:
                 self.parent.tool()
             data['tool_calls'] += 1

@@ -302,6 +302,36 @@ def validate_refs(runtime, refs) -> list[ReportMetricReference]:
     return result
 
 
+def metric_unit(analysis, key):
+    definition = analysis.metric_definitions.get(key, {})
+    unit = definition.get('unit') if isinstance(definition, dict) else None
+    return unit if isinstance(unit, str) else ''
+
+
+def format_metric_value(value, unit=''):
+    rendered = exact(value)
+    if value is None or not unit:
+        return rendered
+    return rendered + (unit if unit == '%' else ' ' + unit)
+
+
+def bound_metric_value(text, match, analysis):
+    key = match[2]
+    value = analysis.metrics[key]
+    unit = metric_unit(analysis, key)
+    following = text[match.end():]
+    currency = re.match(r'\s*(BRL|USD|EUR|CNY|RMB|人民币|美元|欧元|雷亚尔)(?![A-Za-z])', following, re.I)
+    currencies = {'RMB': 'CNY', '人民币': 'CNY', '美元': 'USD', '欧元': 'EUR', '雷亚尔': 'BRL'}
+    if currency:
+        supplied = currency[1].upper()
+        if currencies.get(supplied, supplied) != unit:
+            raise StoreError('结论的币种与已验证指标单位不一致。', 422, 'unbound_answer')
+        return exact(value)
+    if unit and re.match(r'\s*' + re.escape(unit) + r'(?![A-Za-z0-9])', following):
+        return exact(value)
+    return format_metric_value(value, unit)
+
+
 def bound_template(runtime, text: str) -> tuple[str | None, list[ReportMetricReference]]:
     if '{{metric:' not in text:
         return None, []
@@ -319,11 +349,15 @@ def bound_template(runtime, text: str) -> tuple[str | None, list[ReportMetricRef
     if {(r.analysis_id, r.metric_key) for r in refs} != {(r.analysis_id, r.metric_key) for r in selected}:
         raise StoreError('回答引用了本次问题无关的统计或内部元数据，请仅保留直接结论。', 422, 'unrelated_answer_metric')
     def replace(match):
-        value = runtime.authorize_analysis(match[1]).metrics[match[2]]
+        analysis = runtime.authorize_analysis(match[1])
+        key = match[2]
+        value = analysis.metrics[key]
         try:
-            return exact(value) if Decimal(str(value)).is_finite() else markdown(exact(value))
+            if Decimal(str(value)).is_finite():
+                return bound_metric_value(text, match, analysis)
         except (InvalidOperation, ValueError):
-            return markdown(exact(value))
+            pass
+        return markdown(exact(value))
     return TOKEN.sub(replace, text).strip(), selected
 
 
@@ -347,14 +381,18 @@ def _comparable(runtime, left, right) -> bool:
 def render_metrics(runtime, refs) -> str:
     duplicates = len({ref.metric_key for ref in refs}) < len(refs)
     labels = [_label(runtime, ref, duplicates) for ref in refs]
-    values = [runtime.authorize_analysis(ref.analysis_id).metrics[ref.metric_key] for ref in refs]
+    analyses = [runtime.authorize_analysis(ref.analysis_id) for ref in refs]
+    values = [analysis.metrics[ref.metric_key] for analysis, ref in zip(analyses, refs)]
+    displays = [markdown(format_metric_value(value, metric_unit(analysis, ref.metric_key)))
+                if metric_unit(analysis, ref.metric_key) else None
+                for analysis, ref, value in zip(analyses, refs, values)]
     if (len(refs) == 2 and re.search(r'对比|比较|哪(?:一)?(?:个|种)|谁.*(?:高|低|多|少)|更高|更低|高低|差异|\bcompar', runtime.task.request, re.I) and
             _comparable(runtime, *refs)):
         try:
             left, right = (Decimal(str(value)) for value in values)
             if left.is_finite() and right.is_finite():
                 relation = '高于' if left > right else '低于' if left < right else '等于'
-                return f'{markdown(labels[0])}（**{exact(values[0])}**）{relation}{markdown(labels[1])}（**{exact(values[1])}**）。'
+                return f'{markdown(labels[0])}（**{displays[0] or exact(values[0])}**）{relation}{markdown(labels[1])}（**{displays[1] or exact(values[1])}**）。'
         except (InvalidOperation, ValueError):
             pass
     def display(value):
@@ -362,4 +400,5 @@ def render_metrics(runtime, refs) -> str:
             return exact(value) if Decimal(str(value)).is_finite() else markdown(exact(value))
         except (InvalidOperation, ValueError):
             return markdown(exact(value))
-    return '\n\n'.join(f'{markdown(label)}：**{display(value)}**。' for label, value in zip(labels, values))
+    return '\n\n'.join(f'{markdown(label)}：**{formatted or display(value)}**。'
+                       for label, value, formatted in zip(labels, values, displays))

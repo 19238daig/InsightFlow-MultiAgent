@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Input, Select, Space, Tag } from 'antd';
 import { Link } from 'react-router-dom';
@@ -23,6 +23,17 @@ const relations: Record<string, string> = {
 };
 const reviewNames = { business_owner: '业务所有者', data_steward: '数据管理员' };
 
+export function DomainView({ render }: { render: (domain: string) => ReactNode }) {
+  const [selected,setSelected] = useState('olist');
+  const domains = useQuery({ queryKey: ['semantic-domains'], queryFn: () =>
+    engineeringAPI<{ items: {id: string; name: string}[] }>('/engineering/semantic/domains') });
+  const items = domains.data?.items;
+  const domain = items?.find(item => item.id === selected)?.id ?? items?.[0]?.id ?? 'olist';
+  if (items?.length === 0) return <p>当前工作空间还没有获准的业务口径。</p>;
+  return <>{items && items.length > 1 && <label>业务域 <Select value={domain} onChange={setSelected}
+    options={items.map(item => ({value: item.id,label: item.name}))} /></label>}{render(domain)}</>;
+}
+
 export function SemanticAcceptance() {
   const checks = useQuery({ queryKey: ['semantic-evaluations'], queryFn: () =>
     engineeringAPI<{items: { session_id: string; samples: { metric: string }[]; metric_p95_seconds: number;
@@ -38,18 +49,20 @@ export function SemanticAcceptance() {
   </section>;
 }
 
-export function SemanticRelations({ sessionId }: { sessionId: string }) {
+export function SemanticRelations({ sessionId, domain }: { sessionId: string; domain: string }) {
   const [focus, setFocus] = useState<string>();
   const [definition, setDefinition] = useState<string>();
   const [rebuildError, setRebuildError] = useState<Error>();
   const [projectionTask, setProjectionTask] = useState<string>();
-  const state = useQuery({ queryKey: ['semantic-releases'], queryFn: () => engineeringAPI<Releases>(releasesURL) });
-  const version = definition ? '&release_id=' + encodeURIComponent(definition) : '';
-  const metrics = useQuery({ queryKey: ['semantic-graph-metrics', definition],
-    queryFn: () => engineeringAPI<Graph>(graphURL + (definition ? '?' + version.slice(1) : '')) });
-  const detail = useQuery({ queryKey: ['semantic-graph', focus, definition], enabled: !!focus,
+  const suffix = domain === 'olist' ? '' : '&domain=' + domain;
+  const releasePath = releasesURL + (suffix ? '?' + suffix.slice(1) : '');
+  const state = useQuery({ queryKey: ['semantic-releases', domain], queryFn: () => engineeringAPI<Releases>(releasePath) });
+  const version = (definition ? '&release_id=' + encodeURIComponent(definition) : '') + suffix;
+  const metrics = useQuery({ queryKey: ['semantic-graph-metrics', domain, definition],
+    queryFn: () => engineeringAPI<Graph>(graphURL + (version ? '?' + version.slice(1) : '')) });
+  const detail = useQuery({ queryKey: ['semantic-graph', domain, focus, definition], enabled: !!focus,
     queryFn: () => engineeringAPI<Graph>(graphURL + '?depth=2&focus=' + encodeURIComponent(focus!) + version) });
-  const impact = useQuery({ queryKey: ['semantic-impact', sessionId, focus, definition],
+  const impact = useQuery({ queryKey: ['semantic-impact', sessionId, domain, focus, definition],
     enabled: !!focus?.startsWith('metric:'),
     queryFn: () => engineeringAPI<Impact>('/sessions/' + sessionId + '/semantic/impact?metric_id=' +
       encodeURIComponent(focus!.slice(7)) + version) });
@@ -57,7 +70,8 @@ export function SemanticRelations({ sessionId }: { sessionId: string }) {
   async function rebuild() {
     setRebuildError(undefined);
     try {
-      const task = await engineeringAPI<{task_id: string}>('/sessions/' + sessionId + '/semantic/lineage/rebuild', {});
+      const task = await engineeringAPI<{task_id: string}>('/sessions/' + sessionId + '/semantic/lineage/rebuild' +
+        (suffix ? '?' + suffix.slice(1) : ''), {});
       setProjectionTask(task.task_id);
     } catch (error) { setRebuildError(error as Error); }
   }
@@ -97,11 +111,12 @@ export function SemanticRelations({ sessionId }: { sessionId: string }) {
       {projectionTask && <span role="status">已提交重建任务 <code>{projectionTask.slice(0, 12)}</code></span>}
     </Space>}
     {rebuildError && <ErrorNotice error={rebuildError} />}
-    {state.data && <ReleaseReview state={state.data} />}
+    {state.data && <ReleaseReview path={releasePath} state={state.data} />}
   </section>;
 }
 
-export function SemanticRun({ sessionId, options }: {
+export function SemanticRun({ sessionId, options, domain }: {
+  domain: string;
   sessionId: string; options: { value: string; label: string }[];
 }) {
   const cache = useQueryClient();
@@ -115,6 +130,7 @@ export function SemanticRun({ sessionId, options }: {
   const [limit, setLimit] = useState(5);
   const [comparison, setComparison] = useState(false);
   const [month, setMonth] = useState('');
+  const [basis, setBasis] = useState('');
   const [compareSort, setCompareSort] = useState('yoy_percent');
   const [compareLimit, setCompareLimit] = useState(50);
   const [year, monthNumber] = month.split('-').map(Number);
@@ -133,7 +149,7 @@ export function SemanticRun({ sessionId, options }: {
           start_date: month + '-01', end_date: String(nextMonth[0]).padStart(4, '0') + '-' +
             String(nextMonth[1]).padStart(2, '0') + '-01', comparison: 'year_over_year',
           order_by: compareSort, limit: compareLimit } :
-          { metric_ids: metrics, dimensions: dimension ? [dimension] : [], start_date: start || null,
+          { source_id: domain, ...(domain === 'support' && basis ? {policy_as_of: basis} : {}), metric_ids: metrics, dimensions: dimension ? [dimension] : [], start_date: start || null,
           end_date: end || null, order_by: sort || null, limit },
         html_report: htmlReport,
       });
@@ -146,13 +162,13 @@ export function SemanticRun({ sessionId, options }: {
     metrics.length > 0 && limit >= 1 && limit <= 50 && (!start || !end || end > start);
   return <section aria-label="组合查询">
     <h3>组合查询</h3>
-    <p>选择指标、分组和购买时间。查询会记录所用口径与结果证据。</p>
-    <Space wrap className="engineering-toolbar">
+    <p>选择指标、分组和统计时间。查询会记录所用口径与结果证据。</p>
+    {domain === 'olist' && <Space wrap className="engineering-toolbar">
       <Select aria-label="查询方式" value={comparison ? 'year_over_year' : 'standard'}
         onChange={value => { setComparison(value === 'year_over_year'); setTask(undefined); setError(undefined); }}
         options={[{ value: 'standard', label: '常规组合查询' }, { value: 'year_over_year', label: '客户州商品成交额同比',
           disabled: !releases.data?.year_over_year_available }]} />
-    </Space>
+    </Space>}
     {releases.data?.year_over_year_available === false && <p>{releases.data.year_over_year_status}</p>}
     {comparison ? <Space wrap className="engineering-toolbar">
       <label>购买月份<Input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
@@ -166,11 +182,12 @@ export function SemanticRun({ sessionId, options }: {
         style={{ minWidth: 230 }} onChange={value => { setMetrics(value); if (sort && !value.includes(sort)) setSort(undefined); }}
         options={options} />
       <Select aria-label="分组维度" allowClear placeholder="不分组" value={dimension} onChange={setDimension}
-        options={[{ value: 'customer_state', label: '客户所在州' }, { value: 'purchase_month', label: '购买月份' }]} />
+        options={domain === 'support' ? [{value:'queue',label:'处理队列'}, {value:'closed_month',label:'关闭月份'}] : [{ value: 'customer_state', label: '客户所在州' }, { value: 'purchase_month', label: '购买月份' }]} />
       <Select aria-label="排名指标" allowClear placeholder="选择排名指标" value={sort}
         onChange={setSort} options={options.filter(option => metrics.includes(option.value))} />
     </Space>
     <Space wrap className="engineering-toolbar">
+      {domain === 'support' && <label>制度基准日<Input type="date" value={basis} onChange={e => setBasis(e.target.value)} /></label>}
       <label>起始日期<Input type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
       <label>结束日期（不含）<Input type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
       <label>最多分组数<Input type="number" min={1} max={50} value={limit}
@@ -186,7 +203,7 @@ export function SemanticRun({ sessionId, options }: {
   </section>;
 }
 
-function ReleaseReview({ state }: { state: Releases }) {
+function ReleaseReview({ state, path }: { state: Releases; path: string }) {
   const cache = useQueryClient();
   const [releaseId, setReleaseId] = useState('');
   const [reviewRole, setReviewRole] = useState<Reviewer>('business_owner');
@@ -199,7 +216,7 @@ function ReleaseReview({ state }: { state: Releases }) {
     setBusy(true);
     setError(undefined);
     try {
-      await engineeringAPI<Releases>(releasesURL, body);
+      await engineeringAPI<Releases>(path, body);
       await Promise.all(['semantic-releases', 'semantic-graph-metrics', 'semantic-graph', 'engineering-metrics']
         .map(key => cache.invalidateQueries({ queryKey: [key] })));
     } catch (err) { setError(err as Error); }

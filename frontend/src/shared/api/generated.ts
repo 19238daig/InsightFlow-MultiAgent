@@ -278,6 +278,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/engineering/semantic/domains': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Domains */
+    get: operations['domains_api_v1_engineering_semantic_domains_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/engineering/semantic/evaluations': {
     parameters: {
       query?: never;
@@ -1710,16 +1727,9 @@ export interface components {
     /** SemanticQuery */
     SemanticQuery: {
       /** Metric Ids */
-      metric_ids: (
-        | 'delivered_order_count'
-        | 'delivered_item_gmv'
-        | 'delivered_freight_total'
-        | 'delivered_payment_total'
-        | 'delivered_customer_count'
-        | 'delivered_item_aov'
-      )[];
+      metric_ids: string[];
       /** Dimensions */
-      dimensions?: ('customer_state' | 'purchase_month')[];
+      dimensions?: ('customer_state' | 'purchase_month' | 'queue' | 'closed_month')[];
       /** Start Date */
       start_date?: string | null;
       /** End Date */
@@ -1740,6 +1750,16 @@ export interface components {
       limit: number;
       /** Comparison */
       comparison?: 'year_over_year' | null;
+      /**
+       * Source Id
+       * @default olist
+       * @enum {string}
+       */
+      source_id: 'olist' | 'support';
+      /** Policy As Of */
+      policy_as_of?: string | null;
+      /** Queues */
+      queues?: string[];
     };
     /** SemanticRunRequest */
     SemanticRunRequest: {
@@ -2535,6 +2555,26 @@ export interface operations {
       };
     };
   };
+  domains_api_v1_engineering_semantic_domains_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': unknown;
+        };
+      };
+    };
+  };
   evaluations_api_v1_engineering_semantic_evaluations_get: {
     parameters: {
       query?: never;
@@ -2557,7 +2597,9 @@ export interface operations {
   };
   releases_api_v1_engineering_semantic_releases_get: {
     parameters: {
-      query?: never;
+      query?: {
+        domain?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2573,11 +2615,22 @@ export interface operations {
           'application/json': unknown;
         };
       };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
     };
   };
   release_action_api_v1_engineering_semantic_releases_post: {
     parameters: {
-      query?: never;
+      query?: {
+        domain?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2611,6 +2664,7 @@ export interface operations {
   graph_api_v1_engineering_semantic_graph_get: {
     parameters: {
       query?: {
+        domain?: string;
         focus?: string | null;
         depth?: number;
         release_id?: string | null;
@@ -2644,6 +2698,7 @@ export interface operations {
   impact_api_v1_sessions__session_id__semantic_impact_get: {
     parameters: {
       query: {
+        domain?: string;
         metric_id: string;
         release_id?: string | null;
       };
@@ -2677,7 +2732,9 @@ export interface operations {
   };
   rebuild_api_v1_sessions__session_id__semantic_lineage_rebuild_post: {
     parameters: {
-      query?: never;
+      query?: {
+        domain?: string;
+      };
       header?: never;
       path: {
         session_id: string;
@@ -2882,6 +2939,7 @@ export interface operations {
     parameters: {
       query?: {
         query?: string;
+        domain?: string;
       };
       header?: never;
       path?: never;

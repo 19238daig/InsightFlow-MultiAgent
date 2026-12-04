@@ -129,6 +129,7 @@ class Settings(BaseSettings):
     mcp_issuer_url: str = ''
     mcp_jwks_url: str = ''
     mcp_resource_url: str = ''
+    support_domain_enabled: bool = False
     db_enabled: bool = False
     db_host: str = '127.0.0.1'
     db_port: int = Field(default=5432, ge=1, le=65535)

@@ -28,7 +28,7 @@ class Services:
             description = service.catalog(source)
             catalogs[source] = description
             if source in tables:
-                chosen = list(dict.fromkeys(name if '.' in name else 'olist.' + name for name in tables[source]))
+                chosen = list(dict.fromkeys(name if '.' in name else ('support.' if source == 'support' else 'olist.') + name for name in tables[source]))
                 visible = {table['qualified_name'] for table in description['tables']}
                 if not set(chosen).issubset(visible):
                     raise StoreError('选择的数据库表不存在或当前账号无权读取。', 403, 'database_table_not_allowed')

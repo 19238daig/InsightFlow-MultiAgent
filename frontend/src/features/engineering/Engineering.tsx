@@ -11,7 +11,7 @@ import { BusinessAcceptance } from './BusinessAcceptance';
 import { engineeringAPI } from './api';
 import { api } from '../../shared/api/client';
 import {WorkflowEvaluations} from './WorkflowEvaluations';
-import { SemanticAcceptance, SemanticRelations, SemanticRun } from './Semantics';
+import { SemanticAcceptance, SemanticRelations, SemanticRun, DomainView } from './Semantics';
 type Capabilities = {
   retrieval: { backend: string; semantic: boolean; note: string };
   fallback: { configured: boolean }; worker: { ready: boolean; concurrency: number };
@@ -49,8 +49,8 @@ export default function Engineering() {
         <Typography.Paragraph type="secondary">诊断页显示配置与探测结果。具体任务的调用与耗时请查看“提问日志”。</Typography.Paragraph>
       </> },
       { key: 'evaluations', label: '质量评测', children: <Evaluations /> },
-      { key: 'metrics', label: '指标口径', children: <Metrics /> },
-      ...(sessionId ? [{ key: 'semantic-relations', label: '业务关系与血缘', children: <SemanticRelations sessionId={sessionId} /> }] : []),
+      { key: 'metrics', label: '指标口径', children: <DomainView render={domain => <Metrics key={domain} domain={domain} />} /> },
+      ...(sessionId ? [{ key: 'semantic-relations', label: '业务关系与血缘', children: <DomainView render={domain => <SemanticRelations key={domain} domain={domain} sessionId={sessionId} />} /> }] : []),
       { key: 'accounts', label: '用户与空间', children: <Accounts /> },
       { key: 'operations', label: '部署与观测', children: <Operations /> },
       { key: 'knowledge-index', label: '知识索引', children: <KnowledgeIndex /> },
@@ -177,10 +177,10 @@ function Operations() {
 
 type BusinessMetric = { id: string; name: string; version: string; unit: string; grain: string;
   definition: string; null_policy: string; tables: string[]; owner: string; dimensions?: string[] };
-function Metrics() {
+function Metrics({ domain }: { domain: string }) {
   const { sessionId } = useParams();
-  const metrics = useQuery({ queryKey: ['engineering-metrics'], queryFn: () =>
-    engineeringAPI<{ items: BusinessMetric[] }>('/engineering/metrics') });
+  const metrics = useQuery({ queryKey: ['engineering-metrics', domain], queryFn: () =>
+    engineeringAPI<{ items: BusinessMetric[] }>('/engineering/metrics' + (domain === 'olist' ? '' : '?domain=' + domain)) });
   const [selected, setSelected] = useState<string>(), [start, setStart] = useState(''), [end, setEnd] = useState('');
   const [taskId, setTaskId] = useState<string>(), [busy, setBusy] = useState(false), [error, setError] = useState<Error>();
   const detail = metrics.data?.items.find(m => m.id === selected);
@@ -195,10 +195,10 @@ function Metrics() {
     catch(e) { setError(e as Error); } finally { setBusy(false); }
   }
   return <>
-    <h3>业务指标目录</h3><p>先确认订单状态、统计粒度和金额含义，再查询。以下是 Olist 的显式示例口径；成交额、支付额和运费分别定义，避免多表连接导致重复计算。</p>
+    <h3>业务指标目录</h3>{domain === 'support' ? <p>售后指标按工单关闭日期统计。选择同一制度生效期内的起止日期，或在组合查询中指定制度基准日。</p> : <p>先确认订单状态、统计粒度和金额含义，再查询。以下是 Olist 的显式示例口径；成交额、支付额和运费分别定义，避免多表连接导致重复计算。</p>}
     {metrics.error && <ErrorNotice error={metrics.error} retry={() => void metrics.refetch()} />}
-    <label>选择指标 <Select aria-label="选择业务指标" value={selected} placeholder="查看口径后运行" onChange={setSelected}
-      style={{ minWidth: 240, maxWidth: '100%' }} options={metrics.data?.items.map(m => ({ value: m.id, label: m.name }))} /></label>
+    {domain === 'olist' && <label>选择指标 <Select aria-label="选择业务指标" value={selected} placeholder="查看口径后运行" onChange={setSelected}
+      style={{ minWidth: 240, maxWidth: '100%' }} options={metrics.data?.items.map(m => ({ value: m.id, label: m.name }))} /></label>}
     {detail && <>
       <Descriptions column={1} size="small" bordered items={[
         {key:'definition',label:'计算口径',children:detail.definition},
@@ -227,7 +227,7 @@ function Metrics() {
     <Table rowKey="id" size="small" dataSource={metrics.data?.items} pagination={false} scroll={{ x: 700 }}
       columns={[{ title:'指标',dataIndex:'name' },{ title:'粒度',dataIndex:'grain' },
         { title:'单位',dataIndex:'unit' },{ title:'口径',dataIndex:'definition' }]} />
-    {sessionId && !!metrics.data?.items.length && <SemanticRun sessionId={sessionId}
+    {sessionId && !!metrics.data?.items.length && <SemanticRun domain={domain} sessionId={sessionId}
       options={metrics.data.items.map(item => ({ value: item.id, label: item.name }))} />}
   </>;
 }

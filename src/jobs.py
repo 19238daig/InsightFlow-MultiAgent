@@ -42,8 +42,8 @@ def redact_error(exc: Exception, store: Store) -> str:
     return re.sub(r'sk-[a-zA-Z0-9_-]+', '[REDACTED]', text)[:1500]
 
 
-def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: Callable) -> dict:
-    routing_budget = None
+def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: Callable, *, budget=None) -> dict:
+    routing_budget = budget
     record = store.get_task(task.task_id)
     kind = record.get('kind', task.intent)
     def routed(path, reason, task_type=None):
@@ -59,7 +59,7 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
         return run_structured_task(task, store, event, cancel_check)
     if kind == 'semantic_lineage':
         from src.semantic_graph import rebuild_lineage
-        count = rebuild_lineage(store, task.session_id)
+        count = rebuild_lineage(store, task.session_id, task.constraints.get('lineage_domain', 'olist'))
         event('semantic_lineage_ready', '报告血缘索引已重建', count=count)
         return dict(status='completed', final_response=f'已重建 {count} 个报告任务的血缘索引。')
     if kind == 'kb_index':
@@ -91,8 +91,8 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
         from src.source_selection import resolve_sources
         if store.lease is not None:
             from src.leases import DurableBudget
-            routing_budget = DurableBudget(store, task.task_id)
-        elif store.settings.workflow_v2_enabled:
+            routing_budget = DurableBudget(store, task.task_id, parent=budget)
+        elif routing_budget is None and store.settings.workflow_v2_enabled:
             from src.workflows.budget import WorkflowBudget
             routing_budget = WorkflowBudget(store.settings.workflow_max_model_calls,
                 store.settings.workflow_token_budget, store.settings.max_tool_calls)
@@ -115,13 +115,20 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
             routed('semantic_query', 'authorized_semantic_request', 'report' if task.expected_outputs else 'metric')
             from src.semantic import run_structured_task
             return run_structured_task(task, store, event, cancel_check)
-        if task.constraints.get('report_revision'):
-            from src.source_report import try_presentation_revision
-            revised = try_presentation_revision(task, store, event, cancel_check)
-            if revised is not None:
-                routed('verified_report', 'presentation_revision', 'revision')
-                return revised
+    if task.constraints.get('report_revision') and (task.constraints.get('source_mode')
+            or getattr(store.settings, 'workflow_fast_paths', False)):
+        from src.source_report import try_presentation_revision
+        revised = try_presentation_revision(task, store, event, cancel_check)
+        if revised is not None:
+            routed('verified_report', 'presentation_revision', 'revision')
+            return revised
     if getattr(store.settings, 'workflow_fast_paths', False):
+        if task.file_ids and (task.expected_outputs or '报告' in task.request):
+            from src.verified_delivery import try_verified_report
+            result = try_verified_report(task, store, event, cancel_check, routing_budget)
+            if result is not None:
+                routed('verified_report', 'verified_input_report', 'report')
+                return result
         from src.semantic import match_metric_question, run_metric_task
         from src.semantic_governance import SemanticGovernance
         from datetime import date
@@ -134,7 +141,7 @@ def dispatch_task(task: TaskSpec, store: Store, event: Callable, cancel_check: C
                     '请确认“销售额”是已交付商品成交额还是支付额。若按地区查看，请注明客户州或卖家州，'
                     '以及所需时间范围。当前标准维度支持客户州。'), analysis_ids=[], report_ids=[])
         matched = match_metric_question(task,
-            SemanticGovernance(store).task_bundle(task, check_actor=True) if pinned else None,
+            SemanticGovernance.for_task(store, task).task_bundle(task, check_actor=True) if pinned else None,
             date.fromisoformat(pinned['reference_date']) if pinned else (
                 date.fromisoformat(task.constraints['bound_sources']['reference_date'])
                 if task.constraints.get('bound_sources') else None))
@@ -266,7 +273,28 @@ def execute_task(task_id: str, settings: Settings, runner: Callable | None = Non
                 raise TypeError('Agent runner must return a result dictionary')
             result_status = result.get('status', 'completed')
             if result_status in {'failed', 'error'}:
-                raise RuntimeError(str(result.get('error') or result.get('message') or result.get('final_response') or 'Agent reported task failure'))
+                if cancelled():
+                    raise InterruptedError('Task cancellation requested')
+                from src.secrets_text import redact_text
+
+                reason = str(result.get('error') or result.get('message') or result.get('final_response')
+                             or 'Agent reported task failure')
+                safe_reason = redact_text(reason, settings, limit=1500)
+                failure_code = result.get('error_code') or 'RuntimeError'
+                partial = {key: result[key] for key in ('analysis_ids', 'workflow_budget', 'tool_calls')
+                           if key in result}
+                partial.update(status='failed', report_ids=[], error_code=failure_code,
+                               final_response=redact_text(result.get('final_response'), settings, limit=1500))
+                with store.lock:
+                    if cancelled():
+                        raise InterruptedError('Task cancellation requested')
+                    store.update_task(task_id, status='failed', stage='failed', result=partial,
+                                      failure_stage=store.get_task(task_id).get('stage'),
+                                      final_response=partial['final_response'], finished_at=utcnow(),
+                                      error='RuntimeError: ' + safe_reason, error_code=failure_code)
+                    store.finalize_profile_task(task_id, 'failed', safe_reason)
+                    store.add_event(task_id, 'failed', '任务未完成，已保留验证结果。', reason_code=failure_code)
+                return
             if result_status not in {'completed', 'succeeded', 'waiting_user', 'needs_clarification'}:
                 raise RuntimeError(f'Unsupported Agent result status: {result_status}')
             waiting = result.get('status') in {'waiting_user', 'needs_clarification'}
@@ -280,7 +308,7 @@ def execute_task(task_id: str, settings: Settings, runner: Callable | None = Non
                     verify_bound(store, task, files=bool(task.file_ids))
                 if task.constraints.get('semantic_release'):
                     from src.semantic_governance import SemanticGovernance
-                    SemanticGovernance(store).task_bundle(task, check_actor=True)
+                    SemanticGovernance.for_task(store, task).task_bundle(task, check_actor=True)
                 if memory_format and not cancelled():
                     from src.agentic_memory import MemoryPolicy, remember_format
                     remember_format(MemoryPolicy(store, task), memory_format, store.get_task(task_id).get('message_id'))
