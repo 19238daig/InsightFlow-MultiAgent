@@ -110,6 +110,7 @@ def _model_call_with_retry(runtime, role: str, call_id: str, handler, request, *
     cancellation/timeout checks still run between attempts.
     """
     from src.llm import fallback_attempt_hook
+    from src.quality_trace import trace_model_context
     configured_model = getattr(getattr(request, 'model', None), 'model_name', '')
     receipt = attempt_receipt if attempt_receipt is not None else {}
 
@@ -146,6 +147,9 @@ def _model_call_with_retry(runtime, role: str, call_id: str, handler, request, *
                 record_attempt(f'{call_id}.fallback.{attempt}.{position}', actual_model)
             hook_token = fallback_attempt_hook.set(account_fallback)
             record_attempt(call_id if attempt == 1 else f'{call_id}.retry.{attempt}', configured_model)
+            task = vars(runtime).get('task')
+            if task is not None:
+                trace_model_context(task.task_id, role, getattr(request, 'messages', ()))
             response = handler(request)
             if budget:
                 usages = [getattr(m, 'usage_metadata', None) for m in getattr(response, 'result', [])]
@@ -181,7 +185,9 @@ def friendly_failure(value: Any) -> str:
 
 
 class BudgetExceeded(RuntimeError):
-    pass
+    def __init__(self, message, *, code='workflow_no_progress'):
+        super().__init__(message)
+        self.code = code
 
 
 def _report_candidates(store: Store, task: TaskSpec) -> list[dict]:
@@ -237,11 +243,13 @@ def _markdown_table(columns, rows):
 
 
 def _data_answer(runtime: TaskRuntime, ids: list[str]) -> str:
-    if runtime.direct_metric_answer is not None and not runtime.reports:
-        return runtime.direct_metric_answer['final_response']
-    refs = validate_refs(runtime, runtime.answer_metric_refs) or automatic_refs(runtime, ids)
+    from src.answer_requirements import policy_quotes
+
     parts = []
-    if refs:
+    if runtime.direct_metric_answer is not None and not runtime.reports:
+        parts.append(runtime.direct_metric_answer['final_response'])
+    refs = validate_refs(runtime, runtime.answer_metric_refs) or automatic_refs(runtime, ids)
+    if refs and not parts:
         # An explicit natural conclusion can bind every value to the ledger.
         # Plain unbound model text is never a reason to print all stored data.
         parts.append(runtime.answer_template or render_metrics(runtime, refs))
@@ -278,7 +286,10 @@ def _data_answer(runtime: TaskRuntime, ids: list[str]) -> str:
         return ('；'.join(meta_parts) +
                 '。请进一步指定统计口径（如均值、分布、分组对比），我会据此计算并绑定结论。')
     import html
-    for ref in getattr(runtime,'retrieved_references',[])[:6]:
+    policy = policy_quotes(runtime) if getattr(runtime, 'policy_requirement', None) else []
+    references = ([ref for _, ref in policy] if getattr(runtime, 'policy_requirement', None)
+                  else getattr(runtime, 'retrieved_references', [])[:6])
+    for ref in references:
         record=runtime.store.get_file(ref['file_id'],runtime.task.session_id)
         runtime.store.resolve_file(ref['file_id'],runtime.task.session_id)
         if record['hash'] != ref['source_hash']:
@@ -388,8 +399,12 @@ def _preference_requested(task: TaskSpec, intent: str | None) -> bool:
 
 
 def _delivery_gap(runtime: TaskRuntime) -> str | None:
+    from src.answer_requirements import policy_quotes, unanswered_operations
+
     if runtime.clarification or runtime.reports:
         return None
+    if getattr(runtime, 'policy_requirement', None) and not policy_quotes(runtime):
+        return 'analysis'
     if runtime.answer_binding_needed:
         return 'analysis'
     if runtime.last_error:
@@ -397,7 +412,9 @@ def _delivery_gap(runtime: TaskRuntime) -> str | None:
     if runtime.followup_report_edit or _report_requested(runtime.task, runtime.finished_intent):
         return 'report'
     if _data_requested(runtime.task, runtime.finished_intent) and not (runtime.answer_metric_refs or runtime.direct_metric_answer):
-        if not runtime.analyses or not (automatic_refs(runtime, runtime.analyses) or wants_tables(runtime.task.request)):
+        refs = automatic_refs(runtime, runtime.analyses)
+        if (not runtime.analyses or not (refs or wants_tables(runtime.task.request))
+                or unanswered_operations(runtime, refs)):
             return 'analysis'
     if _preference_requested(runtime.task, runtime.finished_intent) and not runtime.preference_saved:
         return 'preference'

@@ -26,6 +26,8 @@ class MessageRequest(Record):
     database_tables: dict[str, list[str]] = Field(default_factory=dict)
     source_mode: Literal['auto', 'manual', 'none'] | None = Field(default=None, exclude_if=lambda value: value is None)
     source_choice_id: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None)
+    prompt_version: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$',
+                                      exclude_if=lambda value: value is None)
 
 
 class ResolvedSource(Record):

@@ -1,0 +1,368 @@
+{
+  "version": "quality-report-v1",
+  "scope": "synthetic_quality_evaluation",
+  "run_id": "20261206-evaluation",
+  "started_at": "2026-12-06T08:11:30.334560Z",
+  "implementation_fingerprint": "c30dea157e76ff89498e1989a1f5aba90f0625f98aae11eb0d8936e406152535",
+  "dataset_fingerprint": "3531df0b29a12177a9bb94ac0f719737c31a659ae280592047e5d1939e1f14ef",
+  "stages": {
+    "scoring": "passed",
+    "agent": "failed",
+    "reliability": "failed",
+    "rag": "passed",
+    "publication": "passed"
+  },
+  "metrics": [
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_success",
+      "value": 0.9333333333333333,
+      "unit": "ratio",
+      "numerator": 56,
+      "denominator": 60
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_coverage",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 60,
+      "denominator": 60
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_multi_turn",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 5,
+      "denominator": 5
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_clarification",
+      "value": 0.5555555555555556,
+      "unit": "ratio",
+      "numerator": 5,
+      "denominator": 9
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_usage_coverage",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 52,
+      "denominator": 52
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_p50",
+      "value": 1.325,
+      "unit": "seconds",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_p95",
+      "value": 2.111,
+      "unit": "seconds",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "tokens_per_success",
+      "value": 0.0,
+      "unit": "tokens",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "dollars_per_success",
+      "value": null,
+      "unit": "usd",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "reliability",
+      "mode": "offline_worker_stub",
+      "key": "pass3",
+      "value": 0.9583333333333334,
+      "unit": "ratio",
+      "numerator": 23,
+      "denominator": 24
+    },
+    {
+      "group": "reliability",
+      "mode": "fault_test",
+      "key": "fault_recovery",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 3,
+      "denominator": 3
+    },
+    {
+      "group": "reliability",
+      "mode": "fault_test",
+      "key": "fault_contracts",
+      "value": 0.6666666666666666,
+      "unit": "ratio",
+      "numerator": 4,
+      "denominator": 6
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "current_complete6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 36,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "current_context_complete6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 36,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "current_recall6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "current_p95_ms",
+      "value": 38.921999999956824,
+      "unit": "ms",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "current_complete6",
+      "value": 0.3333333333333333,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "current_context_complete6",
+      "value": 0.3333333333333333,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "current_recall6",
+      "value": 0.5694444444444444,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "current_p95_ms",
+      "value": 796.1221000000478,
+      "unit": "ms",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "section_complete6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 36,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "section_context_complete6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 36,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "section_recall6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "section_p95_ms",
+      "value": 36.480900000015026,
+      "unit": "ms",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "section_complete6",
+      "value": 0.3333333333333333,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "section_context_complete6",
+      "value": 0.3333333333333333,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "section_recall6",
+      "value": 0.5694444444444444,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "section_p95_ms",
+      "value": 541.3547999999082,
+      "unit": "ms",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "parent_child_complete6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 36,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "parent_child_context_complete6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 36,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "parent_child_recall6",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_scoped",
+      "key": "parent_child_p95_ms",
+      "value": 17.77000000015505,
+      "unit": "ms",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "parent_child_complete6",
+      "value": 0.3333333333333333,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "parent_child_context_complete6",
+      "value": 0.3333333333333333,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 36
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "parent_child_recall6",
+      "value": 0.5833333333333334,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "offline_hybrid",
+      "key": "parent_child_p95_ms",
+      "value": 193.90190000012808,
+      "unit": "ms",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "live",
+      "key": "current_hallucination",
+      "value": null,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "live",
+      "key": "section_hallucination",
+      "value": null,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "rag",
+      "mode": "live",
+      "key": "parent_child_hallucination",
+      "value": null,
+      "unit": "ratio",
+      "numerator": null,
+      "denominator": null
+    }
+  ]
+}

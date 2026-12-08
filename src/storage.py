@@ -18,7 +18,7 @@ from src.config import Settings, get_settings
 from src.schemas import AnalysisResult, Artifact, TaskSpec, new_id, utcnow
 
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted', 'waiting_user'}
-FILE_TYPES = {'.csv', '.xlsx', '.xls', '.html', '.htm'}
+FILE_TYPES = {'.csv', '.xlsx', '.xls', '.html', '.htm', '.pdf'}
 KB_TYPES = FILE_TYPES | {'.md', '.txt'}
 DEFAULT_SESSION_TITLE = '新会话'
 
@@ -299,7 +299,7 @@ class Store:
             session = self.get_session(spec.session_id)
             if metadata.get('kind', spec.intent) in {'message', 'business_metric', 'semantic_query'}:
                 from src.semantic_governance import SemanticGovernance
-                spec = SemanticGovernance(self).pin(spec)
+                spec = SemanticGovernance.for_task(self, spec).pin(spec)
             limit = self.settings.workspace_daily_task_limit
             if limit and metadata.get('kind', spec.intent) not in {'profile', 'kb_index', 'kb_refresh'}:
                 scope = session.get('workspace_id', 'default')

@@ -13,6 +13,7 @@ from src.storage import StoreError
 TABLES = ('customers','orders','order_items','order_payments','order_reviews','products','sellers')
 VIEWS = ('v_order_items_agg','v_order_payments_agg','v_order_reviews_agg','v_order_summary')
 SOURCES = {
+    'support': {'name':'售后工单分析','schema':'support','tables':('closed_tickets',),'restricted':False},
     'olist': {'name':'Olist 电商分析', 'tables': TABLES + VIEWS, 'restricted':False},
     'sellers_restricted': {'name':'Olist 卖家（受限城市）', 'tables':('sellers',), 'restricted':True},
 }
@@ -25,6 +26,8 @@ def source_config(settings, source_id):
         raise StoreError('当前工作空间未获准访问该数据来源。',403,'source_not_granted')
     if not settings.db_enabled:
         raise StoreError('数据库功能未启用；请配置 DB_ENABLED 与数据库连接。',503,'database_disabled')
+    if source_id == 'support' and (not settings.support_domain_enabled or (settings.platform_enabled and not scope)):
+        raise StoreError('工作区未启用售后工单域。',403,'source_not_granted')
     if source_id not in SOURCES:
         raise StoreError('未配置的数据源。',404,'database_source_not_found')
     profile = SOURCES[source_id]
@@ -80,55 +83,56 @@ def connect(settings, source_id, *, admin=False):
 def identity(connection, source_id):
     # Deparsed policy/view definitions depend on search_path. Normalize it in
     # both standalone catalog calls and query transactions before hashing.
-    connection.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, olist',true)")
     profile=SOURCES[source_id]
+    schema_name=profile.get('schema','olist')
+    connection.execute("SELECT pg_catalog.set_config('search_path',%s,true)",('pg_catalog, '+schema_name,))
     user,db,superuser,create_role,create_db,bypass,replication=connection.execute('''
         SELECT current_user,current_database(),rolsuper,rolcreaterole,rolcreatedb,rolbypassrls,rolreplication
         FROM pg_catalog.pg_roles WHERE rolname=current_user''').fetchone()
     if any((superuser,create_role,create_db,bypass,replication)):
         raise StoreError('应用查询账号权限过高，必须使用非超级用户、无角色管理和无 BYPASSRLS 的只读身份。',403,'unsafe_database_role')
-    schema=connection.execute("SELECT oid,nspacl::text,pg_catalog.has_schema_privilege(oid,'USAGE') FROM pg_catalog.pg_namespace WHERE nspname='olist'").fetchone()
+    schema=connection.execute("SELECT oid,nspacl::text,pg_catalog.has_schema_privilege(oid,'USAGE') FROM pg_catalog.pg_namespace WHERE nspname=%s",(schema_name,)).fetchone()
     if not schema or not schema[2]:
-        raise StoreError('当前账号没有 Olist schema 的读取权限。',403,'database_schema_not_allowed')
-    if connection.execute("SELECT pg_catalog.has_schema_privilege('olist','CREATE')").fetchone()[0]:
+        raise StoreError('当前账号没有 业务 schema 的读取权限。',403,'database_schema_not_allowed')
+    if connection.execute("SELECT pg_catalog.has_schema_privilege(%s,'CREATE')",(schema_name,)).fetchone()[0]:
         raise StoreError('应用查询身份具有业务schema的创建权限，请配置独立只读账号。',403,'unsafe_database_role')
     owned=connection.execute('''SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='olist' AND c.relname=ANY(%s) AND pg_catalog.pg_has_role(c.relowner,'USAGE')''',(list(profile['tables']),)).fetchall()
+        WHERE n.nspname=%s AND c.relname=ANY(%s) AND pg_catalog.pg_has_role(c.relowner,'USAGE')''',(schema_name,list(profile['tables']))).fetchall()
     if owned:
         raise StoreError('查询账号拥有业务表或继承其所有者身份，不能作为 Agent 只读账号。',403,'unsafe_database_role')
     relations=connection.execute('''SELECT n.nspname,c.relname,c.relkind,c.relrowsecurity,c.relforcerowsecurity,c.relacl::text,c.reloptions
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='olist' AND c.relkind IN ('r','v') AND c.relname=ANY(%s)
-        AND pg_catalog.has_table_privilege(c.oid,'SELECT') ORDER BY c.relname''',(list(profile['tables']),)).fetchall()
+        WHERE n.nspname=%s AND c.relkind IN ('r','v') AND c.relname=ANY(%s)
+        AND pg_catalog.has_table_privilege(c.oid,'SELECT') ORDER BY c.relname''',(schema_name,list(profile['tables']))).fetchall()
     # Views must retain caller permissions and RLS; ordinary owner-based views are excluded.
     relations=[r for r in relations if r[2]!='v' or 'security_invoker=true' in (r[6] or [])]
     writes=connection.execute('''SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='olist' AND c.relname=ANY(%s)
+        WHERE n.nspname=%s AND c.relname=ANY(%s)
         AND (pg_catalog.has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-             OR pg_catalog.has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES'))''',(list(TABLES+VIEWS),)).fetchall()
+             OR pg_catalog.has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES'))''',(schema_name,list(profile['tables'] if source_id=='support' else TABLES+VIEWS))).fetchall()
     if writes:
         raise StoreError('应用查询身份具有业务表写入权限，请配置独立只读账号。',403,'unsafe_database_role')
     if profile['restricted']:
         # A mistaken full-reader configuration must never silently turn this
         # explicitly city-limited source into a full sellers source.
         other_access=connection.execute('''SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname='olist' AND c.relname=ANY(%s) AND pg_catalog.has_table_privilege(c.oid,'SELECT')''',([name for name in TABLES+VIEWS if name!='sellers'],)).fetchall()
+            WHERE n.nspname=%s AND c.relname=ANY(%s) AND pg_catalog.has_table_privilege(c.oid,'SELECT')''',(schema_name,[name for name in TABLES+VIEWS if name!='sellers'])).fetchall()
         sellers=next((r for r in relations if r[1]=='sellers'),None)
         if other_access or not sellers or not sellers[3]:
             raise StoreError('受限数据源账号范围过宽或 sellers 未启用RLS。',403,'unsafe_database_role')
         if connection.execute("SELECT EXISTS(SELECT 1 FROM olist.sellers WHERE seller_city IS DISTINCT FROM 'santo andre')").fetchone()[0]:
             raise StoreError('受限数据源返回了允许城市之外的卖家，请修正RLS配置。',403,'unsafe_database_role')
     policies=connection.execute('''SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check
-        FROM pg_catalog.pg_policies WHERE schemaname='olist' AND tablename=ANY(%s)
-        ORDER BY tablename,policyname''',(list(profile['tables']),)).fetchall()
+        FROM pg_catalog.pg_policies WHERE schemaname=%s AND tablename=ANY(%s)
+        ORDER BY tablename,policyname''',(schema_name,list(profile['tables']))).fetchall()
     memberships=connection.execute('''SELECT r.rolname FROM pg_catalog.pg_roles r
         WHERE pg_catalog.pg_has_role(r.oid,'USAGE') ORDER BY r.rolname''').fetchall()
     definitions=connection.execute('''SELECT c.relname,a.attnum,a.attname,a.atttypid,a.atttypmod,a.attnotnull,a.attacl::text,
             CASE WHEN c.relkind='v' THEN pg_catalog.pg_get_viewdef(c.oid,true) ELSE NULL END
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
-        WHERE n.nspname='olist' AND c.relname=ANY(%s) AND a.attnum>0 AND NOT a.attisdropped
-        ORDER BY c.relname,a.attnum''',(list(profile['tables']),)).fetchall()
+        WHERE n.nspname=%s AND c.relname=ANY(%s) AND a.attnum>0 AND NOT a.attisdropped
+        ORDER BY c.relname,a.attnum''',(schema_name,list(profile['tables']))).fetchall()
     # Include concrete identity, relation ACLs, policy definitions and inherited roles.
     database_oid=connection.execute('SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()').fetchone()[0]
     payload={'source_id':source_id,'user':user,'database':db,'database_oid':database_oid,
@@ -136,4 +140,4 @@ def identity(connection, source_id):
              'schema':schema,'relations':relations,'policies':policies,'memberships':memberships,'definitions':definitions}
     scope=hashlib.sha256(json.dumps(payload,default=str,sort_keys=True).encode()).hexdigest()
     return {'source_id':source_id,'user':user,'database':db,'scope_fingerprint':scope,'relations':relations,
-            'restricted':profile['restricted'],'scope_description':"仅当前账号获准的 sellers 行；不开放订单表" if profile['restricted'] else '当前只读账号获准的 Olist 表与调用者权限视图'}
+            'restricted':profile['restricted'],'scope_description':"仅当前账号获准的 sellers 行；不开放订单表" if profile['restricted'] else f'当前只读账号获准的 {schema_name} 表与调用者权限视图'}

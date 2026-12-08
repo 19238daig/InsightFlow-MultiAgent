@@ -1,20 +1,20 @@
 """Seven-role adapter reusing existing authorization, tools and report delivery."""
 import json
 import time
-from pathlib import Path
 
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 
+from src.prompt_loader import load_role_prompt
 from src.roles.registry import select_tools
+from src.quality_trace import trace_retrieval
 from src.storage import StoreError
 from .contracts import NodeResult, PlanSpec, VerificationResult, validate_plan
 from .persistence import GRAPH_VERSION, evidence, fingerprint, load_parent
 from .scheduler import WorkflowScheduler
 from .verification import check_evidence
 
-PROMPTS = Path(__file__).resolve().parents[2] / 'config' / 'prompts'
 
 
 def isolated_runtime(parent, role, analysis_ids=(), *, node=None):
@@ -43,6 +43,10 @@ def isolated_runtime(parent, role, analysis_ids=(), *, node=None):
     child.workflow_budget = parent.workflow_budget
     child.workflow_deadline = getattr(parent, 'workflow_deadline', None)
     child.allowed_analysis_ids = list(dict.fromkeys(analysis_ids))
+    # Upstream node results are already authorized evidence for this task.
+    # Seed the visible analysis set so a downstream node can bind or report
+    # them without re-deriving the same SQL.
+    child.analyses = list(dict.fromkeys(analysis_ids))
     child.prior_reports = []
     child.workflow_node_role = role
     child.workflow_active = True
@@ -61,7 +65,10 @@ def invoke_role(runtime, role, text, extra_tools=()):
             candidates += analyst_tools(runtime)
         candidates += list(extra_tools)
         graph = create_agent(model=runtime.model_factory(runtime.store.settings, role),
-            tools=select_tools(role, candidates), system_prompt=(PROMPTS / (role + '.txt')).read_text(encoding='utf-8'),
+            tools=select_tools(role, candidates), system_prompt=load_role_prompt(
+                role, compact=True,
+                version=(getattr(runtime.task, 'constraints', {}) or {}).get('prompt_version')
+                or getattr(runtime.store.settings, 'prompt_version', ''))[0],
             middleware=[BoundaryMiddleware(runtime, role)], name=role)
         runtime.agents = {role: graph}
     state = _invoke_agent(runtime, role, {'messages': [HumanMessage(content=text)]})
@@ -113,6 +120,12 @@ def execute_node(parent, node, inputs, feedback):
     ids = list(dict.fromkeys([*parent.task.analysis_ids, *getattr(parent, 'workflow_input_analysis_ids', []),
         *(aid for value in inputs.values() for aid in value.analysis_ids)]))
     child = isolated_runtime(parent, node.role, ids, node=node)
+    # Upstream retriever references are verified evidence, not model prose.
+    # They must be visible to policy/delivery checks in downstream nodes.
+    inherited = [*getattr(parent, 'retrieved_references', []),
+                 *(ref for value in inputs.values() for ref in (value.references or []))]
+    if inherited:
+        child.record_retrieval(inherited)
     context = dict(original_request=parent.task.request, node=node.model_dump(),
                    upstream={key: value.model_dump() for key, value in inputs.items()},
                    repair_feedback=feedback, expected_outputs=parent.task.expected_outputs)
@@ -124,12 +137,13 @@ def execute_node(parent, node, inputs, feedback):
         def kb_semantic_search(query: str) -> dict:
             """Search authorized KB chunks; returned chunk IDs may be submitted as citations."""
             def search():
-                items = child.kb.semantic_search(child.task.session_id, query, limit=6)
+                items = child.kb.retrieve(child.task.session_id, query, limit=6)
+                trace_retrieval(child.task.task_id,items)
                 safe = []
                 for item in items:
                     key = item['chunk_id']
                     ref = dict(chunk_id=key, file_id=item['file_id'], source_hash=item['hash'],
-                               location=item['location'], text=item['text'][:1000])
+                               location=item['location'], source_start=item.get('source_start'), text=item['text'][:1000])
                     found[key] = ref
                     safe.append(ref)
                 return {'items': safe}

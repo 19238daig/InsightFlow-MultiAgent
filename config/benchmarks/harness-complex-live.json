@@ -1,0 +1,21 @@
+{
+  "version": "harness-complex-live-v1",
+  "description": "6 个复杂跨源报告用例 × 三角色/七角色 × 2 次重复；用于真实模型对照。",
+  "mode": "live",
+  "case_ids": [
+    "regional-policy-sql-report",
+    "rj-payment-gap",
+    "delivered-yoy",
+    "state-gmv-ranking",
+    "cancelled-exclusion",
+    "payment-reconcile"
+  ],
+  "variants": ["legacy", "seven"],
+  "repeat": 2,
+  "force_workflow": true,
+  "max_tokens": 2000000,
+  "per_task_tokens": 300000,
+  "per_task_calls": 40,
+  "timeout_seconds": 600,
+  "prompt_version": ""
+}

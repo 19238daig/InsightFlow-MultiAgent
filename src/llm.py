@@ -56,7 +56,11 @@ def _chat_openai(settings: Settings, role: str, base_url: str | None = None, api
                       max_retries=0, temperature=getattr(settings, prefix + '_temperature'),
                       streaming=getattr(settings, 'model_streaming_enabled', False),
                       stream_usage=True if getattr(settings, 'model_streaming_enabled', False) else None)
-    return ChatOpenAI(**{**options, **(overrides or {})})
+    options.update(overrides or {})
+    # This model rejects an explicit temperature, including on specialist and fallback routes.
+    if options['model'].rsplit('/', 1)[-1].lower() == 'kimi-k3':
+        options['temperature'] = None
+    return ChatOpenAI(**options)
 
 
 def _fallback_providers(settings: Settings) -> list[dict]:

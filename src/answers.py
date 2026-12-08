@@ -124,7 +124,11 @@ def relevant_metric(analysis, key: str, request: str) -> bool:
     aggregations = definition.get('aggregations', {}) if isinstance(definition, dict) else {}
     if isinstance(aggregations, dict):
         named = [column for column in aggregations if _mentioned(column, request)]
-        if named and not any(key.lower().startswith(column.lower() + '_') for column in named):
+        definition_column = definition.get('column') if isinstance(definition, dict) else None
+        if named and not (
+                definition_column in named
+                or any(key.lower().startswith(column.lower() + '_')
+                       or f'_{column.lower()}_' in key.lower() for column in named)):
             return False
     return True
 
@@ -281,15 +285,40 @@ def unbound_numbers(text: str, trusted: set[str]) -> list[str]:
     return offenders
 
 
+def _metric_alias(analysis, key: str) -> str | None:
+    """Resolve a reordered grouped key without guessing values.
+
+    A model may write `freight_pct_2017` while the registered grouped key is
+    `2017_freight_pct`. Only a unique permutation of the same tokens is
+    accepted; this never invents a key or a value.
+    """
+    tokens = [part for part in re.split(r'[_\s.-]+', key.lower()) if part]
+    if len(tokens) < 2:
+        return None
+    wanted = sorted(tokens)
+    matches = []
+    for candidate in analysis.metrics:
+        parts = [part for part in re.split(r'[_\s.-]+', str(candidate).lower()) if part]
+        if sorted(parts) == wanted:
+            matches.append(candidate)
+    return matches[0] if len(matches) == 1 else None
+
+
 def validate_refs(runtime, refs) -> list[ReportMetricReference]:
     result = []
     for ref in refs:
         if ref.analysis_id not in runtime.allowed_analysis_ids:
             raise StoreError('Answer analysis is not authorized', 422, 'analysis_not_authorized')
         analysis = runtime.authorize_analysis(ref.analysis_id)
-        if ref.metric_key not in analysis.metrics:
-            raise StoreError('Answer metric does not exist', 422, 'missing_metric')
-        if not relevant_metric(analysis, ref.metric_key, runtime.task.request):
+        metric_key = ref.metric_key
+        if metric_key not in analysis.metrics:
+            alias = _metric_alias(analysis, metric_key)
+            if alias is None:
+                raise StoreError('Answer metric does not exist', 422, 'missing_metric')
+            metric_key = alias
+        if metric_key != ref.metric_key:
+            ref = ref.model_copy(update={'metric_key': metric_key})
+        if not relevant_metric(analysis, metric_key, runtime.task.request):
             continue
         if ref.label and ref.label != ref.metric_key and NUMBER.search(ref.label):
             # Labels stay qualitative even for data identifiers: the app renders
@@ -300,6 +329,36 @@ def validate_refs(runtime, refs) -> list[ReportMetricReference]:
         if (ref.analysis_id, ref.metric_key) not in {(item.analysis_id, item.metric_key) for item in result}:
             result.append(ref)
     return result
+
+
+def metric_unit(analysis, key):
+    definition = analysis.metric_definitions.get(key, {})
+    unit = definition.get('unit') if isinstance(definition, dict) else None
+    return unit if isinstance(unit, str) else ''
+
+
+def format_metric_value(value, unit=''):
+    rendered = exact(value)
+    if value is None or not unit:
+        return rendered
+    return rendered + (unit if unit == '%' else ' ' + unit)
+
+
+def bound_metric_value(text, match, analysis):
+    key = match[2]
+    value = analysis.metrics[key]
+    unit = metric_unit(analysis, key)
+    following = text[match.end():]
+    currency = re.match(r'\s*(BRL|USD|EUR|CNY|RMB|人民币|美元|欧元|雷亚尔)(?![A-Za-z])', following, re.I)
+    currencies = {'RMB': 'CNY', '人民币': 'CNY', '美元': 'USD', '欧元': 'EUR', '雷亚尔': 'BRL'}
+    if currency:
+        supplied = currency[1].upper()
+        if currencies.get(supplied, supplied) != unit:
+            raise StoreError('结论的币种与已验证指标单位不一致。', 422, 'unbound_answer')
+        return exact(value)
+    if unit and re.match(r'\s*' + re.escape(unit) + r'(?![A-Za-z0-9])', following):
+        return exact(value)
+    return format_metric_value(value, unit)
 
 
 def bound_template(runtime, text: str) -> tuple[str | None, list[ReportMetricReference]]:
@@ -319,11 +378,15 @@ def bound_template(runtime, text: str) -> tuple[str | None, list[ReportMetricRef
     if {(r.analysis_id, r.metric_key) for r in refs} != {(r.analysis_id, r.metric_key) for r in selected}:
         raise StoreError('回答引用了本次问题无关的统计或内部元数据，请仅保留直接结论。', 422, 'unrelated_answer_metric')
     def replace(match):
-        value = runtime.authorize_analysis(match[1]).metrics[match[2]]
+        analysis = runtime.authorize_analysis(match[1])
+        key = match[2]
+        value = analysis.metrics[key]
         try:
-            return exact(value) if Decimal(str(value)).is_finite() else markdown(exact(value))
+            if Decimal(str(value)).is_finite():
+                return bound_metric_value(text, match, analysis)
         except (InvalidOperation, ValueError):
-            return markdown(exact(value))
+            pass
+        return markdown(exact(value))
     return TOKEN.sub(replace, text).strip(), selected
 
 
@@ -347,14 +410,18 @@ def _comparable(runtime, left, right) -> bool:
 def render_metrics(runtime, refs) -> str:
     duplicates = len({ref.metric_key for ref in refs}) < len(refs)
     labels = [_label(runtime, ref, duplicates) for ref in refs]
-    values = [runtime.authorize_analysis(ref.analysis_id).metrics[ref.metric_key] for ref in refs]
+    analyses = [runtime.authorize_analysis(ref.analysis_id) for ref in refs]
+    values = [analysis.metrics[ref.metric_key] for analysis, ref in zip(analyses, refs)]
+    displays = [markdown(format_metric_value(value, metric_unit(analysis, ref.metric_key)))
+                if metric_unit(analysis, ref.metric_key) else None
+                for analysis, ref, value in zip(analyses, refs, values)]
     if (len(refs) == 2 and re.search(r'对比|比较|哪(?:一)?(?:个|种)|谁.*(?:高|低|多|少)|更高|更低|高低|差异|\bcompar', runtime.task.request, re.I) and
             _comparable(runtime, *refs)):
         try:
             left, right = (Decimal(str(value)) for value in values)
             if left.is_finite() and right.is_finite():
                 relation = '高于' if left > right else '低于' if left < right else '等于'
-                return f'{markdown(labels[0])}（**{exact(values[0])}**）{relation}{markdown(labels[1])}（**{exact(values[1])}**）。'
+                return f'{markdown(labels[0])}（**{displays[0] or exact(values[0])}**）{relation}{markdown(labels[1])}（**{displays[1] or exact(values[1])}**）。'
         except (InvalidOperation, ValueError):
             pass
     def display(value):
@@ -362,4 +429,5 @@ def render_metrics(runtime, refs) -> str:
             return exact(value) if Decimal(str(value)).is_finite() else markdown(exact(value))
         except (InvalidOperation, ValueError):
             return markdown(exact(value))
-    return '\n\n'.join(f'{markdown(label)}：**{display(value)}**。' for label, value in zip(labels, values))
+    return '\n\n'.join(f'{markdown(label)}：**{formatted or display(value)}**。'
+                       for label, value, formatted in zip(labels, values, displays))

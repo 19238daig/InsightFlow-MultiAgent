@@ -14,8 +14,11 @@ class WorkflowBudget:
 
     def reserve(self, estimate: int) -> int:
         with self.lock:
-            if self.calls >= self.max_calls or self.tokens + self.reserved + estimate > self.max_tokens:
-                raise BudgetExceeded('工作流模型调用或 Token 预算已达到上限，已完成结果保留。')
+            if self.calls >= self.max_calls:
+                raise BudgetExceeded('已达到模型调用次数上限，已完成结果保留。', code='model_call_limit')
+            if self.tokens + self.reserved + estimate > self.max_tokens:
+                code = 'token_limit' if self.tokens >= self.max_tokens else 'token_reservation_limit'
+                raise BudgetExceeded('剩余 Token 额度不足以继续模型请求，已完成结果保留。', code=code)
             self.calls += 1
             self.reserved += estimate
             if self.parent:
@@ -45,10 +48,10 @@ class WorkflowBudget:
     def tool(self):
         with self.lock:
             if self.tools >= self.max_tools:
-                raise BudgetExceeded('工作流共享工具预算已达到上限。')
-            self.tools += 1
+                raise BudgetExceeded('已达到共享工具调用上限。', code='tool_call_limit')
             if self.parent:
                 self.parent.tool()
+            self.tools += 1
 
     def snapshot(self):
         with self.lock:

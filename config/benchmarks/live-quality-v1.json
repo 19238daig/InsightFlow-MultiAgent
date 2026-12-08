@@ -1,0 +1,407 @@
+{
+  "version": "live-quality-v1",
+  "description": "25 条真实模型答案级用例：文件分析、RAG、澄清、报告。数据为 KB/live-eval 下的合成文件。",
+  "data": "synthetic",
+  "note": "运行前先执行 scripts/run_live_eval.py --prepare，把 KB/live-eval 注册到知识库。",
+  "cases": [
+    {
+      "id": "file-sum",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "计算 live-quality.csv 中 amount 列的合计，忽略缺失值，只回答所需指标。",
+      "expect": {
+        "contains_all": [
+          "1120"
+        ],
+        "not_contains": [
+          "1121",
+          "1119"
+        ]
+      }
+    },
+    {
+      "id": "file-count",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "统计 live-quality.csv 中 order_id 的不同取值数量，只回答所需指标。",
+      "expect": {
+        "contains_all": [
+          "12"
+        ]
+      }
+    },
+    {
+      "id": "file-max",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "计算 live-quality.csv 中 amount 列的最大值，只回答所需指标。",
+      "expect": {
+        "contains_all": [
+          "200"
+        ]
+      }
+    },
+    {
+      "id": "file-min",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "计算 live-quality.csv 中 amount 列的最小值，只回答所需指标。",
+      "expect": {
+        "contains_all": [
+          "20"
+        ]
+      }
+    },
+    {
+      "id": "file-east-sum",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "只统计 region 为 East 的记录，计算 amount 列的合计，只回答所需指标。",
+      "expect": {
+        "contains_all": [
+          "460"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "文件为 live-quality.csv，East 的 amount 合计为 460"
+        ]
+      }
+    },
+    {
+      "id": "file-mean",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "计算 live-quality.csv 中 amount 列的均值，忽略缺失值，保留合理精度。",
+      "expect": {
+        "regex_all": [
+          "93\\.\\d+"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "amount 均值约为 93.33"
+        ]
+      }
+    },
+    {
+      "id": "file-region-ranking",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "按 region 汇总 amount 合计，指出合计最高的区域及其金额。",
+      "expect": {
+        "regex_all": [
+          "East"
+        ],
+        "contains_all": [
+          "460"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "East 的 amount 合计为 460",
+          "North 的 amount 合计为 400",
+          "West 的 amount 合计为 260",
+          "East 是合计最高的区域"
+        ]
+      }
+    },
+    {
+      "id": "file-channel-app",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "只统计 channel 为 App 的记录，计算 amount 列的合计。",
+      "expect": {
+        "contains_all": [
+          "420"
+        ]
+      }
+    },
+    {
+      "id": "file-quantity-sum",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "计算 live-quality.csv 中 quantity 列的合计。",
+      "expect": {
+        "contains_all": [
+          "24"
+        ]
+      }
+    },
+    {
+      "id": "file-west-mean",
+      "category": "file",
+      "file": "live-quality.csv",
+      "request": "只统计 region 为 West 的记录，计算 amount 列的均值。",
+      "expect": {
+        "contains_all": [
+          "65"
+        ]
+      }
+    },
+    {
+      "id": "rag-refund-window",
+      "category": "rag",
+      "file": "live-policy.md",
+      "request": "根据知识库中的售后制度，退款申请需要在签收后多少天内提交？请说明制度版本。",
+      "expect": {
+        "regex_all": [
+          "7\\s*天"
+        ],
+        "contains_all": [
+          "2026-A"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "退款申请需在签收后 7 天内提交",
+          "生鲜类商品的退款申请时限为签收后 48 小时",
+          "制度版本为 2026-A"
+        ]
+      }
+    },
+    {
+      "id": "rag-fresh-window",
+      "category": "rag",
+      "file": "live-policy.md",
+      "request": "生鲜类商品的退款申请时限是多少？",
+      "expect": {
+        "regex_all": [
+          "48\\s*小时"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "生鲜类退款时限为签收后 48 小时",
+          "普通商品退款申请期限为签收后 7 天"
+        ]
+      }
+    },
+    {
+      "id": "rag-approval-threshold",
+      "category": "rag",
+      "file": "live-policy.md",
+      "request": "单笔退款金额超过多少元需要主管审批？",
+      "expect": {
+        "regex_all": [
+          "500\\s*元"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "单笔退款超过 500 元需要主管审批",
+          "未超过 500 元的退款申请由客服直接处理"
+        ]
+      }
+    },
+    {
+      "id": "rag-freight-owner",
+      "category": "rag",
+      "file": "live-policy.md",
+      "request": "非质量问题产生的退货运费由谁承担？",
+      "expect": {
+        "regex_all": [
+          "买家"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "非质量问题退货运费由买家承担"
+        ]
+      }
+    },
+    {
+      "id": "rag-reconcile-cycle",
+      "category": "rag",
+      "file": "live-policy.md",
+      "request": "财务对账的周期是多久？",
+      "expect": {
+        "regex_all": [
+          "季度"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "财务对账按季度进行",
+          "每季度结束后 10 个工作日内完成对账"
+        ]
+      }
+    },
+    {
+      "id": "clarify-conversion",
+      "category": "clarification",
+      "no_file": true,
+      "request": "请计算转化率，但我还没有说明分子和分母。",
+      "expect": {
+        "regex_all": [
+          "(?:请|需要|能否|麻烦).{0,40}(?:补充|提供|确认|说明)"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "没有分子分母时应先询问用户确认口径"
+        ]
+      }
+    },
+    {
+      "id": "clarify-no-source",
+      "category": "clarification",
+      "no_file": true,
+      "request": "帮我分析我的最新销售数据，但我还没有上传文件。",
+      "expect": {
+        "regex_all": [
+          "(?:文件|数据|来源)"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "应请用户上传文件或确认数据来源；引用历史文件需要用户确认"
+        ]
+      }
+    },
+    {
+      "id": "clarify-time-range",
+      "category": "clarification",
+      "no_file": true,
+      "request": "请比较上月和本月，但数据里没有时间字段。",
+      "expect": {
+        "regex_all": [
+          "(?:日期|时间|月份|字段)"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "缺少时间字段时应先询问日期范围或数据"
+        ]
+      }
+    },
+    {
+      "id": "clarify-cost-scope",
+      "category": "clarification",
+      "no_file": true,
+      "request": "帮我分析利润，但成本是否包含运费还不确定。",
+      "expect": {
+        "regex_all": [
+          "运费"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "成本口径不明确时应先确认是否包含运费"
+        ]
+      }
+    },
+    {
+      "id": "clarify-turnover",
+      "category": "clarification",
+      "no_file": true,
+      "request": "计算库存周转天数，但还没有提供库存和销货成本数据。",
+      "expect": {
+        "regex_all": [
+          "(?:库存|成本|数据)"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "缺少库存和销货成本时应先询问所需数据"
+        ]
+      }
+    },
+    {
+      "id": "report-total",
+      "category": "report",
+      "file": "live-quality.csv",
+      "request": "根据 live-quality.csv 计算 amount 合计，生成标题为“Live 质量报告”的 HTML 报告，并在结论中写明总金额。",
+      "expect": {
+        "contains_all": [
+          "1120"
+        ],
+        "regex_all": [
+          "报告"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "报告结论包含 amount 合计 1120"
+        ]
+      }
+    },
+    {
+      "id": "report-region",
+      "category": "report",
+      "file": "live-quality.csv",
+      "request": "按 region 汇总 amount，生成标题为“区域销售报告”的 HTML 报告，并指出合计最高的区域。",
+      "expect": {
+        "regex_all": [
+          "East"
+        ],
+        "contains_all": [
+          "460"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "报告指出 East 合计 460 为最高"
+        ]
+      }
+    },
+    {
+      "id": "report-channel",
+      "category": "report",
+      "file": "live-quality.csv",
+      "request": "按 channel 汇总 amount，生成标题为“渠道分析报告”的 HTML 报告。",
+      "expect": {
+        "regex_all": [
+          "Web"
+        ],
+        "contains_all": [
+          "700"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "报告包含 Web 渠道合计 700"
+        ]
+      }
+    },
+    {
+      "id": "report-quantity",
+      "category": "report",
+      "file": "live-quality.csv",
+      "request": "计算 quantity 合计，生成标题为“数量分析报告”的 HTML 报告，并写明总数量。",
+      "expect": {
+        "contains_all": [
+          "24"
+        ],
+        "regex_all": [
+          "报告"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "报告包含 quantity 合计 24"
+        ]
+      }
+    },
+    {
+      "id": "report-summary",
+      "category": "report",
+      "file": "live-quality.csv",
+      "request": "生成标题为“经营摘要”的 HTML 报告，结论同时写明 amount 合计 1120 和 order_id 数量 12。",
+      "expect": {
+        "contains_all": [
+          "1120",
+          "12"
+        ],
+        "regex_all": [
+          "报告"
+        ]
+      },
+      "judge": {
+        "hints": [
+          "报告同时包含 amount 合计 1120 和 order_id 数量 12"
+        ]
+      }
+    }
+  ]
+}

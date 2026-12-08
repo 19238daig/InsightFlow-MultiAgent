@@ -15,10 +15,18 @@ from pathlib import Path
 
 
 def load_cases(path: str | Path) -> list[dict]:
-    cases = json.loads(Path(path).read_text(encoding='utf-8'))
+    payload = json.loads(Path(path).read_text(encoding='utf-8'))
+    # Older suites are a bare list; newer suites may wrap it with metadata so
+    # the model, dataset and run notes travel with the cases.
+    cases = payload.get('cases') if isinstance(payload, dict) else payload
+    assert isinstance(cases, list) and cases, f'Eval cases must be a non-empty list: {path}'
     for case in cases:
         assert case.get('id') and case.get('request') and isinstance(case.get('expect'), dict), \
             f'Invalid eval case: {case.get("id", "<missing id>")}'
+        assert not case.get('file') or isinstance(case['file'], str), \
+            f'Case {case["id"]}: file must be a filename string'
+        assert not case.get('source') or isinstance(case['source'], str), \
+            f'Case {case["id"]}: source must be a source id string'
     return cases
 
 

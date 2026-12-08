@@ -18,7 +18,9 @@ from pathlib import Path
 
 
 def load_cases(path: str | Path) -> list[dict]:
-    cases = json.loads(Path(path).read_text(encoding='utf-8'))
+    payload = json.loads(Path(path).read_text(encoding='utf-8'))
+    cases = payload.get('cases') if isinstance(payload, dict) else payload
+    assert isinstance(cases, list) and cases, f'Retrieval cases must be a non-empty list: {path}'
     for case in cases:
         assert case.get('id') and case.get('query'), f"Invalid eval case: {case.get('id', '<missing id>')}"
         expects = case.get('expect_texts')

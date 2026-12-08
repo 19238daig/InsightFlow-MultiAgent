@@ -16,7 +16,7 @@ def numbers(text):
     return [Decimal(x.replace(',','')) for x in re.findall(r'(?<![A-Za-z_\d])[-+]?\d[\d,]*(?:\.\d+)?',text)]
 
 
-def score_scalar(task, expected, *, max_chars=400):
+def score_scalar(task, expected, *, max_chars=400, metric_key=None, metrics=None):
     answer=task.get('final_response') or ''
     failures=[]
     if not expected: failures.append('缺少正向标准答案')
@@ -27,6 +27,22 @@ def score_scalar(task, expected, *, max_chars=400):
     for value in expected:
         if value is None:
             if not re.search('无符合|没有|暂无|无数据',answer): failures.append('空集未明确说明')
+        elif metric_key is not None:
+            # Bind the visible number to the requested metric. Without this, any
+            # unrelated number equal to the oracle could satisfy the check.
+            if not metrics or metric_key not in metrics:
+                failures.append('缺少目标指标绑定：'+metric_key)
+                continue
+            bound=metrics[metric_key]
+            try:
+                matches=abs(Decimal(str(bound))-Decimal(str(value)))<=Decimal('.005')
+            except (InvalidOperation, TypeError, ValueError):
+                matches=False
+            if not matches:
+                failures.append(f'目标指标 {metric_key} 与独立SQL真值不一致：{bound} != {value}')
+                continue
+            if not any(abs(x-Decimal(str(bound)))<=Decimal('.005') for x in actual):
+                failures.append('回答未包含目标指标值：'+metric_key)
         elif not any(abs(x-Decimal(str(value)))<=Decimal('.005') for x in actual):
             failures.append('回答与独立SQL真值不一致：'+str(value))
     if re.search(r'\|\s*[-:]|pH_(?:count|median|std)|result_rows|source_rows',answer):

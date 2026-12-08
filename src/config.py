@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     perf_trace_enabled: bool = True
     auth_dedup_enabled: bool = True
     context_policy: Literal['off', 'shadow', 'enforce'] = 'enforce'
+    prompt_version: str = ''
     context_summary_trigger_tokens: int = Field(default=24000, ge=4000)
     context_summary_keep_messages: int = Field(default=6, ge=2, le=40)
     workflow_fast_paths: bool = True
@@ -100,6 +101,7 @@ class Settings(BaseSettings):
     kb_delta_file_limit: int = Field(default=8, ge=0, le=32)
     memory_order_trend_enabled: bool = True
     memory_experience_ttl_days: int = Field(default=90, ge=1, le=3650)
+    rag_engine: Literal['native', 'langchain'] = 'native'
     reranker_model_path: str = ''
     reranker_dtype: Literal['float16', 'float32'] = 'float16'
     ollama_url: str = 'http://localhost:11434'
@@ -129,6 +131,7 @@ class Settings(BaseSettings):
     mcp_issuer_url: str = ''
     mcp_jwks_url: str = ''
     mcp_resource_url: str = ''
+    support_domain_enabled: bool = False
     db_enabled: bool = False
     db_host: str = '127.0.0.1'
     db_port: int = Field(default=5432, ge=1, le=65535)

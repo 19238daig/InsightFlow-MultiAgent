@@ -96,3 +96,13 @@ def test_labeled_cases_meet_stronger_gate_with_bge_m3(tmp_path):
     print(render_report(results))
     assert totals['mean_recall'] >= 0.9, f"recall regression: {totals}"
     assert totals['mean_mrr'] >= 0.8, f"MRR regression: {totals}"
+
+
+def test_wrapped_retrieval_case_file_is_supported(tmp_path):
+    import json
+
+    path = tmp_path / 'retrieval.json'
+    path.write_text(json.dumps({'version': 'x', 'cases': [
+        {'id': 'one', 'query': 'q', 'expect_texts': ['fact']}]}), encoding='utf-8')
+    cases = load_cases(path)
+    assert cases[0]['id'] == 'one'

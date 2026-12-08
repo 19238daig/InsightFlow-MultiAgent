@@ -38,7 +38,7 @@ Each query result contains:
 - `query_id`, `source_id`, `scope_fingerprint`, `snapshot_id`, `queried_at`.
 - `columns`: objects with `name`, `type_oid`, `data_type`.
 - `row_count`, `complete=True`, `preview` of at most 20 rows.
-- `scalar_metrics`: the first row only when the complete result has exactly one row.
+- `scalar_metrics`: the first row when the complete result has exactly one row. When the complete result has 2–20 rows, one non-numeric group column and numeric value columns, each value is promoted as `<group>_<column>` so grouped results can be bound as metrics. Larger results stay table-only.
 - `result_artifact_id`, `sql_artifact_id`, `metadata_artifact_id`, result/SQL hashes.
 - `sql`, redacted parameter values, referenced tables and execution duration.
 - `db_ref`: exactly the six keys below; persist it in `AnalysisResult.db_refs`.

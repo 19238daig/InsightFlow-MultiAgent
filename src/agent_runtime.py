@@ -55,7 +55,10 @@ from src.agent_support import (
 class TaskRuntime:
     @_initialization_boundary
     def __init__(self, task, store, event, cancel_check):
+        from src.answer_requirements import requested_policy
+
         self.task, self.store = task, store
+        self.policy_requirement = requested_policy(task.request)
         self.event, self.cancel_check = event, cancel_check
         if store.lease is not None:
             from src.leases import DurableBudget
@@ -181,7 +184,7 @@ class TaskRuntime:
             raise InterruptedError('Task cancellation requested')
         deadline = getattr(self, 'workflow_deadline', None)
         if deadline is not None and time.monotonic() > deadline:
-            raise BudgetExceeded('工作流总时限已达到上限，已完成结果保留。')
+            raise BudgetExceeded('工作流总时限已达到上限，已完成结果保留。', code='workflow_deadline')
 
     def terminal_result(self):
         """Only application-validated delivery or an explicit question ends work.
@@ -189,11 +192,15 @@ class TaskRuntime:
         This is separate from model finish_task declarations: missing metrics,
         prose revisions and unregistered files never constitute delivery.
         """
+        from src.answer_requirements import policy_quotes
+
         with self.lock:
             if self.clarification:
                 return {'status': 'waiting_user', 'question': self.clarification}
             if self.analysis_failure:
                 return {'status': 'failed', 'message': self.analysis_failure, 'analysis_ids': list(self.analyses)}
+            if self.policy_requirement and not policy_quotes(self):
+                return None
             if self.reports:
                 return {'status': 'completed', 'analysis_ids': list(dict.fromkeys(self.report_analysis_ids)),
                         'report_ids': list(self.reports), 'limitations': list(self.report_limitations)}
@@ -215,7 +222,8 @@ class TaskRuntime:
             budget.tool()
         with self.lock:
             if self.calls >= self.store.settings.max_tool_calls:
-                raise BudgetExceeded(f'任务已达到配置的工具调用上限（{self.store.settings.max_tool_calls} 次）。可提高 MAX_TOOL_CALLS 后重新运行；已完成的产物仍保留。')
+                raise BudgetExceeded(f'已达到工具调用上限（{self.store.settings.max_tool_calls} 次），已完成的产物仍保留。',
+                                     code='tool_call_limit')
             self.calls += 1
             count = self.calls
         self.event('tool', f'{role} 正在执行 {name}', role=role, tool=name, tool_calls=count)
@@ -229,10 +237,11 @@ class TaskRuntime:
         if analysis.status != 'completed':
             raise StoreError('Only completed analyses may be reused', 422)
         if analysis.db_refs:
+            from src.answer_requirements import verify_sql_bindings
             from src.semantic_graph import verify_reusable_plans
             verify_reusable_plans(self.store, analysis)
-        for ref in analysis.db_refs:
-            self.database.authorize_snapshot(self.task, ref)
+            snapshots = [self.database.authorize_snapshot(self.task, ref) for ref in analysis.db_refs]
+            verify_sql_bindings(analysis, snapshots)
         for artifact_id in analysis.table_ids + analysis.chart_ids + analysis.script_ids:
             self.store.resolve_artifact(artifact_id)
         if aid not in self.allowed_analysis_ids:
@@ -426,6 +435,8 @@ class TaskRuntime:
         metrics = snapshot['scalar_metrics'] or {'result_rows': snapshot['row_count']}
         definitions = {key: {'operation': 'sql', 'source_id': snapshot['source_id'],
             'query_id': snapshot['query_id'], 'snapshot_id': snapshot['snapshot_id'],
+            'result_artifact_id': snapshot['result_artifact_id'], 'result_hash': snapshot['result_hash'],
+            'value_column': key if snapshot['scalar_metrics'] else None,
             'definition': '完整只读SQL结果的列值' if snapshot['scalar_metrics'] else '完整SQL结果行数（非业务指标）',
             'sql_artifact_id': snapshot['sql_artifact_id'], 'queried_at': snapshot['queried_at']}
             for key in metrics}

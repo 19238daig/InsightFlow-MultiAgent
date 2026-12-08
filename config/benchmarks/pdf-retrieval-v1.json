@@ -1,0 +1,31 @@
+{
+  "version": "pdf-retrieval-v1",
+  "description": "合成 PDF 制度语料的检索评测；期望文本为 PDF 原文中的独特片段。",
+  "data": "synthetic",
+  "cases": [
+    {"id": "pdf-refund-window", "query": "How many days do customers have to file a refund?", "k": 3,
+     "expect_texts": ["within 7 calendar days of delivery"]},
+    {"id": "pdf-fresh-window", "query": "What is the refund window for fresh produce?", "k": 3,
+     "expect_texts": ["within 48 hours of delivery"]},
+    {"id": "pdf-approval", "query": "When is supervisor approval required for a refund?", "k": 3,
+     "expect_texts": ["above 500 CNY require supervisor approval"]},
+    {"id": "pdf-freight", "query": "Who pays return freight for quality issues?", "k": 3,
+     "expect_texts": ["quality issues is paid by the merchant"]},
+    {"id": "pdf-reconcile", "query": "How often does finance reconcile accounts?", "k": 3,
+     "expect_texts": ["reconciles accounts quarterly"]},
+    {"id": "pdf-warranty", "query": "What warranty period applies to electronics?", "k": 3,
+     "expect_texts": ["12-month warranty from delivery"]},
+    {"id": "pdf-exchange", "query": "How many size exchanges are allowed per order?", "k": 3,
+     "expect_texts": ["once per order within 30 days"]},
+    {"id": "pdf-phone-mask", "query": "How are customer phone numbers handled in exported reports?", "k": 3,
+     "expect_texts": ["masked in all exported reports"]},
+    {"id": "pdf-escalation", "query": "When does a complaint escalate to a human agent?", "k": 3,
+     "expect_texts": ["after 2 failed attempts"]},
+    {"id": "pdf-substitution", "query": "Can out-of-stock items be substituted?", "k": 3,
+     "expect_texts": ["only with customer consent"]},
+    {"id": "pdf-free-shipping", "query": "What is the free shipping threshold?", "k": 3,
+     "expect_texts": ["Orders over 99 CNY ship free"]},
+    {"id": "pdf-audit-retention", "query": "How long are refund audit records retained?", "k": 3,
+     "expect_texts": ["immutable audit record for 3 years"]}
+  ]
+}

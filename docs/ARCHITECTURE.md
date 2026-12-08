@@ -72,7 +72,7 @@ flowchart TD
 
 ## 6. 知识层（Knowledge）
 
-知识层从有权访问的知识文件中提取片段，返回正文、文件引用和位置，供 Agent 查找政策、术语解释和辅助材料。通用检索支持 BM25、Embedding 向量检索及 RRF 融合。配置本地重排模型后，可对候选进行再次排序。锁定文件范围时，检索会在该范围内走关键词排序，返回前再次检查文件权限。
+知识层从有权访问的知识文件中提取片段，返回正文、文件引用和位置，供 Agent 查找政策、术语解释和辅助材料。通用检索支持 BM25、Embedding 向量检索及 RRF 融合。切片默认使用 `sentence-semantic-v3`；设置 `KB_CHUNK_STRATEGY=recursive` 或提交 `config/kb_chunking.json` 后启用 LangChain `RecursiveCharacterTextSplitter`，并保留原文偏移用于页码/段落引用。`RAG_ENGINE=langchain` 时，检索经 `KnowledgeRetriever` 适配为 LangChain `Document`，权限、哈希和索引代际仍由应用层负责。配置本地重排模型后，可对候选进行再次排序。锁定文件范围时，检索会在该范围内走关键词排序，返回前再次检查文件权限。
 
 项目提供按需构建索引和可选后台索引。向量索引是文件检索的辅助存储。结构化数据的实际数值由数据库或文件执行工具计算。
 

@@ -185,3 +185,70 @@ def test_shared_average_operator_does_not_compare_different_quantities(relations
     conclusion = BeautifulSoup(paths(store, result)['.html'].read_text(encoding='utf-8'), 'html.parser').select_one('.report-conclusion').get_text()
     assert '高于' not in conclusion and '低于' not in conclusion and '一百倍' not in conclusion
     assert '不足以完成' in conclusion
+
+
+def test_period_comparison_states_two_years_with_unit():
+    from src.reporting import ReportService
+
+    service = ReportService.__new__(ReportService)
+    service.cleaned_characters = 0
+    records = [
+        dict(key='freight_pct_2017', label='freight pct', tokens=['freight', 'pct'],
+             value='10.000000', unit='%', period='2017'),
+        dict(key='freight_pct_2018', label='freight pct', tokens=['freight', 'pct'],
+             value='12.000000', unit='%', period='2018'),
+    ]
+    text = service._period_comparison(records, '计算2017和2018年运费占比，判断是否变化')
+    assert '2017年' in text and '2018年' in text
+    assert '10.000000%' in text and '12.000000%' in text
+    assert '上升' in text
+
+
+def test_period_comparison_reports_flat_series():
+    from src.reporting import ReportService
+
+    service = ReportService.__new__(ReportService)
+    service.cleaned_characters = 0
+    records = [
+        dict(key='freight_pct_2017', label='freight pct', tokens=['freight', 'pct'], value='10', unit='%', period='2017'),
+        dict(key='freight_pct_2018', label='freight pct', tokens=['freight', 'pct'], value='10', unit='%', period='2018'),
+    ]
+    text = service._period_comparison(records, '比较两年运费占比')
+    assert '持平' in text
+
+
+def test_conclusion_metrics_split_period_and_infer_percent_unit():
+    from types import SimpleNamespace
+    from src.reporting import ReportService
+
+    service = ReportService.__new__(ReportService)
+    service.cleaned_characters = 0
+    analysis = SimpleNamespace(
+        metrics={'freight_pct_2017': '10.0', 'freight_pct_2018': '12.0'},
+        metric_definitions={}, kb_refs=[], input_versions={},
+        db_refs=[{'source_id': 'olist'}], session_id='s')
+    records = service._conclusion_metrics([analysis])
+    assert [record['period'] for record in records] == ['2017', '2018']
+    assert all(record['unit'] == '%' for record in records)
+    assert records[0]['tokens'] == ['freight', 'pct']
+    assert '2017' not in records[0]['label']
+
+
+def test_period_comparison_prefers_requested_percentage_measure():
+    from src.reporting import ReportService
+
+    service = ReportService.__new__(ReportService)
+    service.cleaned_characters = 0
+    records = [
+        dict(key='freight_pct_2017', label='freight pct', tokens=['freight', 'pct'],
+             value='10', unit='%', period='2017'),
+        dict(key='freight_pct_2018', label='freight pct', tokens=['freight', 'pct'],
+             value='10', unit='%', period='2018'),
+        dict(key='freight_total_2017', label='freight total', tokens=['freight', 'total'],
+             value='3', unit=None, period='2017'),
+        dict(key='freight_total_2018', label='freight total', tokens=['freight', 'total'],
+             value='10', unit=None, period='2018'),
+    ]
+    text = service._period_comparison(records, '计算2017和2018年运费占比，判断占比是否变化')
+    assert '占比' in text and '10%' in text
+    assert 'freight total' not in text

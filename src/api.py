@@ -129,15 +129,17 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
         return capability_status(store)
 
     @application.get(prefix + '/engineering/metrics')
-    def business_metrics(query: str = ''):
+    def business_metrics(query: str = '', domain: str = 'olist'):
         from src.semantic_api import visible_metrics
-        return {'items': visible_metrics(store, query)}
+        return {'items': visible_metrics(store, query, domain)}
 
     @application.post(prefix + '/sessions/{session_id}/metrics/query', status_code=202)
     def query_business_metric(session_id: str, request: BusinessMetricRequest):
         from src.semantic import compile_metric
         from src.semantic_catalog import require_source
         require_source(request.source_id)
+        if request.source_id != 'olist':
+            raise StoreError('售后指标请使用结构化语义查询入口。',422,'semantic_query_required')
         compiled = compile_metric(request.metric_id, request.start_date, request.end_date)
         sources, tables, _ = services.database_selection([request.source_id],
             {request.source_id: compiled['metric']['tables']})
@@ -178,6 +180,11 @@ def create_app(settings: Settings | None = None, *, frontend_dist: Path | None =
     def business_evaluations():
         from src.business_evals import business_runs
         return {'items': business_runs(store)}
+
+    @application.get(prefix + '/engineering/quality-reports')
+    def quality_reports():
+        from src.quality_eval import quality_reports as read_reports
+        return {'items':read_reports(Path(__file__).resolve().parents[1]/'config/benchmarks/results')}
 
     @application.get(prefix + '/engineering/workflow-evaluations')
     def workflow_evaluations():

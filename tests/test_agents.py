@@ -382,7 +382,8 @@ def test_tool_errors_are_role_scoped_redacted_and_recoverable(context):
     assert result['status'] == 'completed', result
     errors = [item for item in events.call_args_list if item.args[0] == 'tool_error']
     assert len(errors) == 1
-    assert errors[0].kwargs == {'role': 'analyst', 'tool': 'analyze_dataset', 'code': 'unknown_column'}
+    assert errors[0].kwargs == {'role': 'analyst', 'tool': 'analyze_dataset', 'code': 'unknown_column',
+                                   'recovery': 'correct_request'}
     assert 'offline-secret' not in str(errors[0]) and '[REDACTED]' in errors[0].args[1]
     assert 'args' not in errors[0].kwargs and 'reasoning' not in str(errors[0])
 
@@ -442,6 +443,9 @@ def test_report_narrative_contract_rejects_actual_shape_errors(payload):
 
 def test_invalid_narrative_schema_repairs_report_without_reanalysis(context):
     store, task, file = context
+    # Exercise the model-driven fallback; the verified-report fast path would
+    # complete before any narrative is validated.
+    store.settings.workflow_fast_paths = False
     analysis = DataService(store).analyze(task, file['file_id'], 'aggregate', aggregations={'amount': 'mean'})
     task.analysis_ids = [analysis.analysis_id]
     task.expected_outputs = ['html']
@@ -530,11 +534,11 @@ def test_report_delivered_on_last_budget_slot_completes_without_more_model_calls
         call('task', {'subagent_type': 'report_designer', 'description': 'Render registered analyses.'})],
         report=[call('render_report', {'analysis_ids': task.analysis_ids, 'narrative': None})])
     result = run_task(task, store, Mock(), lambda: False, model_factory=factory)
-    assert result['status'] == 'completed' and result['tool_calls'] == 2, result
+    assert result['status'] == 'completed' and result['tool_calls'] == 1, result
     assert len(result['report_ids']) == 2
     for aid in result['report_ids']:
         assert store.resolve_artifact(aid).is_file()
-    assert scripted['main']._index == scripted['report_designer']._index == 1
+    assert scripted['main']._index == scripted['report_designer']._index == 0
     assert scripted['analyst']._index == 0
 
 

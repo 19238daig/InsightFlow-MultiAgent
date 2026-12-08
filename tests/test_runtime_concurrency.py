@@ -112,10 +112,10 @@ def test_artifact_download_only_after_success_and_hash_matches(client):
     task = client.post(f'/api/v1/sessions/{sid}/messages', json={'content': 'review'}).json()
     tid = task['task_id']
     store = client.app.state.store
-    output = store.root / 'report' / sid / tid / 'report.html'
+    output = store.root / 'script_output' / sid / tid / 'result.csv'
     output.parent.mkdir(parents=True)
-    output.write_text('<html>review</html>')
-    artifact = store.register_artifact(output, tid, sid, 'report')
+    output.write_text('a,b\n1,2\n', encoding='utf-8')
+    artifact = store.register_artifact(output, tid, sid, 'table')
     url = f'/api/v1/artifacts/{artifact.artifact_id}/download'
     assert client.get(url).status_code == 409
     store.update_task(tid, status='succeeded')

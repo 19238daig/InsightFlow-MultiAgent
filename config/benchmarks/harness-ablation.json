@@ -1,0 +1,11 @@
+{
+  "version": "harness-ablation-v1",
+  "description": "三角色 vs 七角色配对消融；默认离线替身，确认后把 mode 改为 live。",
+  "mode": "stub",
+  "case_limit": 24,
+  "variants": ["legacy", "seven"],
+  "repeat": 2,
+  "max_tokens": 400000,
+  "timeout_seconds": 180,
+  "prompt_version": ""
+}

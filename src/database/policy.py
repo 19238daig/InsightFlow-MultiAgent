@@ -57,13 +57,13 @@ def validate_sql(sql: str, allowed_tables: set[str], *, params_count=0) -> dict:
                 if attribute!='withClause':
                     relations(getattr(node,attribute),frozenset(local))
         elif isinstance(node,ast.RangeVar):
-            if node.catalogname or (node.schemaname and node.schemaname!='olist'):
+            if node.catalogname or (node.schemaname and node.schemaname not in {'olist','support'}):
                 raise StoreError('查询引用了未授权的数据库或 schema。',403,'sql_object_not_allowed')
             if not node.schemaname and node.relname in visible:
                 return
-            relation='olist.'+node.relname
-            if node.schemaname!='olist' or relation not in allowed_tables:
-                raise StoreError(f'真实表必须显式使用获准的 olist.schema 对象：{relation}',403,'sql_object_not_allowed')
+            relation=f'{node.schemaname}.{node.relname}'
+            if not node.schemaname or relation not in allowed_tables:
+                raise StoreError(f'真实表必须显式使用获准的 schema.table 对象：{relation}',403,'sql_object_not_allowed')
             tables.add(relation)
         elif isinstance(node,ast.Node):
             for attribute in node:

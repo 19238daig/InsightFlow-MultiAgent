@@ -57,7 +57,8 @@ def business_cases():
         fact = f'业务规则R{i}：对账周期为季度，金额列amount按完整文件求和。'
         add(dict(id=f'rag-{i}', family=f'rag-rules-{i//2}', category='rag', values=[i+1, i+2, i+3],
             fact=fact, request=f'先检索知识库中的业务规则R{i}确认对账周期，再计算所选文件amount合计，回答周期和金额。',
-            metrics={'amount_sum':3*i+6}, expect_text='季度'))
+            metrics={'amount_sum':3*i+6}, policy_contract=dict(subject=['对账周期','对账频率'],
+                value=['季度','季'], contradictions=['月度','月份','月','年度','年','周'], actions=['对账'])))
     for i in range(10):
         add(dict(id=f'report-{i}', family=f'report-style-{i//2}', category='report', values=[i+1,i+2,i+3],
             request=f'根据所选文件计算amount合计，生成标题为“经营分析{i}”的HTML报告，保留可追溯来源。',
@@ -141,3 +142,89 @@ def policy_retrieval_cases():
                                              f'核对{topic}是否超期，使用2025年{period}哪条制度？']):
                 cases.append(dict(id=key+str(index),family=family,split=partition,query=question,k=3,qrels={cid:4}))
     return docs,cases
+
+
+def complex_ablation_cases():
+    """Six paired complex report cases for the live multi-agent ablation.
+
+    Every SQL returns (metric, value) rows so the grouped-metric promotion
+    registers exactly the keys the request names. Values use the synthetic
+    Olist fixture created by `src.eval_database.synthetic_postgres`.
+    """
+    def case(case_id, title, fact, request, sql, contains, anchors, conclusion):
+        return dict(id=case_id, family=case_id, split='validation',
+                    category='complex_report', title=title, fact=fact,
+                    request=request, sql=sql, report_contains=contains,
+                    conclusion_contains=conclusion, policy_anchors=anchors)
+
+    return [
+        case(
+            'rj-payment-gap', 'RJ 支付差异复盘',
+            '经营口径制度 2025-B 第2条：支付额差异等于已交付订单支付总额减去商品成交额；商品成交额不含运费。',
+            '按知识库《经营口径制度》2025-B第2条，查询 RJ 州 2017 年已交付订单的商品成交额、'
+            '支付额和差额，分别登记 RJ_2017_gmv、RJ_2017_payments、RJ_2017_gap，'
+            '生成标题为“RJ 支付差异复盘”的 HTML 报告，说明制度版本并引用条款。',
+            """WITH g AS (SELECT sum(i.price) AS v FROM olist.orders o
+                 JOIN olist.customers c USING(customer_id) JOIN olist.order_items i USING(order_id)
+                 WHERE o.order_status='delivered' AND c.customer_state='RJ'
+                   AND extract(year FROM o.order_purchase_timestamp)=2017),
+                 p AS (SELECT sum(p.payment_value) AS v FROM olist.orders o
+                 JOIN olist.customers c USING(customer_id) JOIN olist.order_payments p USING(order_id)
+                 WHERE o.order_status='delivered' AND c.customer_state='RJ'
+                   AND extract(year FROM o.order_purchase_timestamp)=2017)
+               SELECT 'RJ_2017_gmv' AS metric, g.v AS value FROM g
+               UNION ALL SELECT 'RJ_2017_payments', p.v FROM p
+               UNION ALL SELECT 'RJ_2017_gap', p.v-g.v FROM p,g""",
+            ['40', '44', '4'], ['2025-B', '第2条'], ['40', '44', '4']),
+        case(
+            'delivered-yoy', '已交付订单同比',
+            '经营口径制度 2025-B 第1条：同比变化按（本年值减上年值）除以上年值计算。',
+            '按知识库《经营口径制度》2025-B第1条，统计 2017 和 2018 年已交付订单数，'
+            '分别登记 orders_2017、orders_2018，生成标题为“已交付订单同比”的 HTML 报告，'
+            '说明变化方向并引用制度版本和条款。',
+            """SELECT 'orders_2017' AS metric, count(*) AS value FROM olist.orders o
+                 WHERE o.order_status='delivered'
+                   AND extract(year FROM o.order_purchase_timestamp)=2017
+               UNION ALL SELECT 'orders_2018', count(*) FROM olist.orders o
+                 WHERE o.order_status='delivered'
+                   AND extract(year FROM o.order_purchase_timestamp)=2018""",
+            ['2017', '2018', '2', '1'], ['2025-B', '第1条'], ['2', '1']),
+        case(
+            'state-gmv-ranking', '州成交额排名',
+            '经营口径制度 2025-B 第3条：州排名按已交付商品成交额计算，商品成交额不含运费。',
+            '按知识库《经营口径制度》2025-B第3条，统计各客户州已交付商品成交额，'
+            '分别登记 SP_gmv、RJ_gmv，指出最高州，生成标题为“州成交额排名”的 HTML 报告，'
+            '说明制度版本并引用条款。',
+            """SELECT 'SP_gmv' AS metric, sum(i.price) AS value FROM olist.orders o
+                 JOIN olist.customers c USING(customer_id) JOIN olist.order_items i USING(order_id)
+                 WHERE o.order_status='delivered' AND c.customer_state='SP'
+               UNION ALL SELECT 'RJ_gmv', sum(i.price) FROM olist.orders o
+                 JOIN olist.customers c USING(customer_id) JOIN olist.order_items i USING(order_id)
+                 WHERE o.order_status='delivered' AND c.customer_state='RJ'""",
+            ['130', '40'], ['2025-B', '第3条'], ['130', '40']),
+        case(
+            'cancelled-exclusion', '取消订单剔除复盘',
+            '经营口径制度 2025-B 第4条：已交付指标只统计 order_status 为 delivered 的订单，取消订单单独列示。',
+            '按知识库《经营口径制度》2025-B第4条，分别统计已交付订单商品成交额和取消订单商品成交额，'
+            '登记 delivered_gmv、cancelled_gmv，生成标题为“取消订单剔除复盘”的 HTML 报告，'
+            '说明制度版本并引用条款。',
+            """SELECT 'delivered_gmv' AS metric, sum(i.price) AS value FROM olist.orders o
+                 JOIN olist.order_items i USING(order_id) WHERE o.order_status='delivered'
+               UNION ALL SELECT 'cancelled_gmv', sum(i.price) FROM olist.orders o
+                 JOIN olist.order_items i USING(order_id) WHERE o.order_status='cancelled'""",
+            ['170', '999'], ['2025-B', '第4条'], ['170', '999']),
+        case(
+            'payment-reconcile', '支付对账',
+            '经营口径制度 2025-B 第5条：支付对账分别登记支付额、商品成交额和差额，差额等于支付额减商品成交额。',
+            '按知识库《经营口径制度》2025-B第5条，对已交付订单做支付对账，'
+            '分别登记 payments、gmv、gap，生成标题为“支付对账”的 HTML 报告，'
+            '说明制度版本并引用条款。',
+            """WITH g AS (SELECT sum(i.price) AS v FROM olist.orders o
+                 JOIN olist.order_items i USING(order_id) WHERE o.order_status='delivered'),
+                 p AS (SELECT sum(p.payment_value) AS v FROM olist.orders o
+                 JOIN olist.order_payments p USING(order_id) WHERE o.order_status='delivered')
+               SELECT 'payments' AS metric, p.v AS value FROM p
+               UNION ALL SELECT 'gmv', g.v FROM g
+               UNION ALL SELECT 'gap', p.v-g.v FROM p,g""",
+            ['187', '170', '17'], ['2025-B', '第5条'], ['187', '170', '17']),
+    ]

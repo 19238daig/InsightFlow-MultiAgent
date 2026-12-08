@@ -64,7 +64,7 @@ def test_provider_failover_cannot_bypass_call_budget(runtime):
     request = SimpleNamespace(system_message='', messages=[], tools=[])
     primary, backup = FakeChat('primary', fail=True), FakeChat('backup')
     model = FallbackModel([primary, backup])
-    with pytest.raises(RuntimeError, match='预算'):
+    with pytest.raises(RuntimeError, match='模型调用次数上限'):
         _model_call_with_retry(runtime, 'main', 'test-provider', lambda _: model.invoke('x'), request)
     assert primary.calls == 1 and backup.calls == 0
     assert fallback_attempt_hook.get() is None
@@ -245,3 +245,19 @@ def test_new_analyst_has_no_sql_execution_tools(runtime):
     # Inspect the actual compiled tool node, not just the advertised prompt.
     names = graph.get_graph().nodes['tools'].data.tools_by_name
     assert not {'run_sql', 'run_sql_batch', 'run_business_metric'} & names.keys()
+
+
+def test_child_node_inherits_upstream_retrieval_references(runtime):
+    from src.workflows.contracts import NodeResult
+    from src.workflows.runtime import isolated_runtime
+
+    file_id = next(iter(runtime.task.file_ids))
+    record = runtime.selected(file_id)
+    ref = dict(chunk_id='c1', file_id=file_id, source_hash=record['hash'],
+               location='paragraph 1', text='制度原文')
+    child = isolated_runtime(runtime, 'sql_analyst')
+    upstream = {'retrieve': NodeResult(references=[ref])}
+    inherited = [item for value in upstream.values() for item in (value.references or [])]
+    child.record_retrieval(inherited)
+    assert [item['chunk_id'] for item in child.retrieved_references] == ['c1']
+    assert child.retrieved_references[0]['source_hash'] == record['hash']

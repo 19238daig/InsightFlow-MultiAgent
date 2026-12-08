@@ -9,27 +9,9 @@ from bs4 import BeautifulSoup
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from deepagents.backends.protocol import WriteResult, EditResult, DeleteResult, FileUploadResponse
 from deepagents.middleware.filesystem import FilesystemMiddleware, FilesystemPermission
+from src.kb_chunking import Chunking, chunk_ranges, load_chunking, prose_blocks
 from src.memory import MemoryService
 from src.skills import skill_root
-
-_MAX_CHUNK_CHARS = 1500
-_CHUNK_OVERLAP_CHARS = 200
-
-
-def _split_long_paragraph(paragraph: str) -> list[str]:
-    """Split oversized paragraphs into overlapping windows so tail content
-    survives instead of being truncated by a naive [:1500] slice."""
-    if len(paragraph) <= _MAX_CHUNK_CHARS:
-        return [paragraph]
-    parts, step = [], _MAX_CHUNK_CHARS - _CHUNK_OVERLAP_CHARS
-    for start in range(0, len(paragraph), step):
-        segment = paragraph[start:start + _MAX_CHUNK_CHARS]
-        if not segment.strip():
-            continue
-        parts.append(segment)
-        if start + _MAX_CHUNK_CHARS >= len(paragraph):
-            break
-    return parts
 
 
 class ReadOnlyBackend(FilesystemBackend):
@@ -47,9 +29,23 @@ class ReadOnlyBackend(FilesystemBackend):
 
 
 class KnowledgeService:
-    def __init__(self, store, file_ids=None):
+    def __init__(self, store, file_ids=None, *, chunking: Chunking | None = None):
         self.store = store
         self.file_ids = None if file_ids is None else frozenset(file_ids)
+        self.chunking = chunking or load_chunking()
+        self.chunk_stats = {}
+
+    def retriever(self, session_id: str, limit: int = 6):
+        """LangChain Retriever view of the application-owned hybrid search."""
+        from src.langchain_rag.retriever import KnowledgeRetriever
+        return KnowledgeRetriever(service=self, session_id=session_id, k=limit)
+
+    def retrieve(self, session_id: str, query: str, limit: int = 6) -> list[dict]:
+        """Stable tool-facing entry point; RAG_ENGINE selects the adapter."""
+        if getattr(self.store.settings, 'rag_engine', 'native') == 'langchain':
+            from src.langchain_rag.documents import document_to_snippet
+            return [document_to_snippet(doc) for doc in self.retriever(session_id, limit).invoke(query)]
+        return self.semantic_search(session_id, query, limit)
 
     def semantic_search(self, session_id: str, query: str, limit: int = 6) -> list[dict]:
         """Hybrid KB chunk retrieval: vector similarity merged with keyword overlap.
@@ -62,7 +58,7 @@ class KnowledgeService:
             return self._rank(session_id, query, limit, chunks, {})
         if getattr(self.store.settings, 'kb_background_indexing', False):
             from src.knowledge_index import KnowledgeIndex
-            chunks, vector_hits = KnowledgeIndex(self.store).candidates(session_id, query, limit)
+            chunks, vector_hits = KnowledgeIndex(self.store, chunking=self.chunking).candidates(session_id, query, limit)
             return self._rank(session_id, query, limit, chunks, vector_hits)
         from src.vector_index import VectorIndex, build_embedder
         chunks = self.snippets(session_id)
@@ -121,6 +117,9 @@ class KnowledgeService:
         if self.file_ids == frozenset():
             return []
         records = self.store.list_files(session_id)
+        self.chunk_stats = {'before_cap': 0, 'slice_fallbacks': {}}
+        settings = self.store.settings
+        endpoint = settings.ollama_url if settings.embedding_backend in ('auto', 'ollama') else ''
         result = []
         for item in records:
             if item['source'] != 'kb' or (self.file_ids is not None and item['file_id'] not in self.file_ids):
@@ -134,18 +133,50 @@ class KnowledgeService:
                     for tag in soup(['script', 'style', 'iframe', 'object']):
                         tag.decompose()
                     text = soup.get_text('\n', strip=True)
-                for i, paragraph in enumerate(re.split(r'\n\s*\n|\n', text)):
-                    paragraph = paragraph.strip()
-                    if not paragraph:
-                        continue
-                    parts = _split_long_paragraph(paragraph)
-                    for part_index, part in enumerate(parts, start=1):
-                        location = f'paragraph {i+1}' if len(parts) == 1 else f'paragraph {i+1} part {part_index}'
-                        result.append(dict(file_id=item['file_id'], name=item['name'], hash=item['hash'], location=location, text=part))
+                def note_fallback(reason):
+                    fallbacks = self.chunk_stats['slice_fallbacks']
+                    fallbacks[reason] = fallbacks.get(reason, 0) + 1
+
+                if self.chunking.strategy == 'recursive':
+                    ranges = chunk_ranges(text, endpoint, settings.ollama_embed_model,
+                                          config=self.chunking, on_fallback=note_fallback)
+                    for index, (start, end) in enumerate(ranges, start=1):
+                        result.append(dict(file_id=item['file_id'], name=item['name'], hash=item['hash'],
+                                           location=f'chunk {index} chars {start+1}-{end}',
+                                           text=text[start:end],
+                                           source_start=start, source_end=end))
+                else:
+                    for i, offset, paragraph in prose_blocks(text, self.chunking.strategy):
+                        ranges = chunk_ranges(paragraph, endpoint, settings.ollama_embed_model,
+                                              config=self.chunking, on_fallback=note_fallback)
+                        for start, end in ranges:
+                            location = f'paragraph {i}'
+                            if len(ranges) > 1:
+                                location += f' chars {start+1}-{end}'
+                            result.append(dict(file_id=item['file_id'], name=item['name'], hash=item['hash'],
+                                               location=location, text=paragraph[start:end],
+                                               source_start=offset+start, source_end=offset+end))
+            elif path.suffix.lower() == '.pdf':
+                from src.pdf_ingest import PdfIngestError, blocks_to_chunks, extract_pdf
+
+                def note_fallback(reason):
+                    fallbacks = self.chunk_stats['slice_fallbacks']
+                    fallbacks[reason] = fallbacks.get(reason, 0) + 1
+
+                try:
+                    blocks, _ = extract_pdf(path)
+                except PdfIngestError as exc:
+                    self.chunk_stats.setdefault('pdf_errors', {})[item['file_id']] = exc.code
+                    continue
+                result.extend(blocks_to_chunks(
+                    blocks, self.chunking, endpoint=endpoint,
+                    model=settings.ollama_embed_model, file_id=item['file_id'],
+                    name=item['name'], digest=item['hash'], on_fallback=note_fallback))
             else:
                 profiles = item.get('profiles') or ([item['profile']] if item.get('profile') else [])
                 metadata = [{'sheet_or_table': p.get('sheet_or_table'), 'columns': p.get('columns'), 'row_count': p.get('row_count'), 'quality_warnings': p.get('quality_warnings', [])} for p in profiles]
                 result.append(dict(file_id=item['file_id'], name=item['name'], hash=item['hash'], location='dataset metadata', text=json.dumps({'name': item['name'], 'profiles': metadata, 'note': 'Compute statistics through analysis tools; snippets are not full data.'}, ensure_ascii=False)[:2500]))
+        self.chunk_stats['before_cap'] = len(result)
         return result[:300]
 
     def search(self, session_id, query: str, limit: int = 5):

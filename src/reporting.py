@@ -23,7 +23,7 @@ from PIL import Image
 from src.chart_svg import CHART_RENDERING, chart_csp, inline_svg, interaction_script
 from src.report_titles import report_content_title, usable_report_title
 
-from src.answers import identifier_tokens, unbound_numbers
+from src.answers import bound_metric_value, format_metric_value, identifier_tokens, metric_unit, unbound_numbers
 from src.text_guard import CN_NUMBER, NUMERIC_LEXEME, TOKEN
 
 
@@ -253,7 +253,10 @@ class ReportService:
                 self.store.resolve_artifact(artifact_id)
             # Store validates the originating task. A report must additionally
             # retain authorization under its own current source/table selection.
-            self._database_snapshots(task, analysis, refresh=True)
+            snapshots = self._database_snapshots(task, analysis, refresh=True)
+            if snapshots:
+                from src.answer_requirements import verify_sql_bindings
+                verify_sql_bindings(analysis, snapshots)
             result.append(analysis)
         return result
 
@@ -338,7 +341,8 @@ class ReportService:
     def _metric(self, aid, key, analyses):
         if aid not in analyses or key not in analyses[aid].metrics:
             raise NeedAnalysis(f'缺少已验证指标：{aid}:{key}，请补充分析后再次生成报告。', 'missing_metric')
-        return self._clean(exact(analyses[aid].metrics[key]))
+        analysis = analyses[aid]
+        return self._clean(format_metric_value(analysis.metrics[key], metric_unit(analysis, key)))
 
     def _prose(self, value, analyses):
         if not isinstance(value, str):
@@ -357,7 +361,14 @@ class ReportService:
             raise NeedAnalysis('报告文字包含未绑定数值：' + '、'.join(offenders[:6]) +
                 '；统计数值请改用 metric_refs 或指标占位符引用已验证指标，'
                 '数据中真实存在的年份、分组名、列名等标识可直接书写。', 'unbound_prose')
-        return self._clean(TOKEN.sub(lambda m: self._metric(m[1], m[2], analyses), value))
+        def replace(match):
+            if match[1] not in analyses or match[2] not in analyses[match[1]].metrics:
+                raise NeedAnalysis(f'缺少已验证指标：{match[1]}:{match[2]}，请补充分析后再次生成报告。', 'missing_metric')
+            try:
+                return bound_metric_value(value, match, analyses[match[1]])
+            except StoreError as exc:
+                raise NeedAnalysis(str(exc), 'invalid_metric_unit') from exc
+        return self._clean(TOKEN.sub(replace, value))
 
     def _default_summary(self, analyses, request=''):
         """State registered results without deriving statistics in the renderer.
@@ -366,7 +377,7 @@ class ReportService:
         rows are never used to infer ranks, proportions, trends or causality.
         """
         records = self._conclusion_metrics(analyses)
-        comparison = self._comparison_conclusion(records, request)
+        comparison = self._period_comparison(records, request) or self._comparison_conclusion(records, request)
         if comparison:
             return comparison
         insufficient = bool(re.search(r'比较|对比|差异|关系|高低|compare|versus', request, re.I)
@@ -405,7 +416,8 @@ class ReportService:
             return boundary + '\n'.join(facts[:3])
         records.sort(key=lambda item: self._conclusion_relevance(item, request), reverse=True)
         for item in records[:3]:
-            facts.append(self._clean(f"{item['label']}为{exact(item['value'])}。"))
+            rendered = format_metric_value(item['value'], item['unit'])
+            facts.append(self._clean(f"{item['label']}为{rendered}。"))
         if facts:
             return boundary + '\n'.join(facts)
         if any(any(ref.get('source_type') == 'material' for ref in a.kb_refs) for a in analyses):
@@ -434,15 +446,20 @@ class ReportService:
                 definition = analysis.metric_definitions.get(key, {})
                 label = definition.get('label') if isinstance(definition, dict) else None
                 tokens = key.lower().split('_')
+                period = next((token for token in tokens if re.fullmatch(r'(?:19|20)\d{2}', token)), None)
+                label_tokens = [token for token in tokens if token != period] or tokens
                 if (not isinstance(label, str) or not label.strip() or NUMBER.search(label)
                         or re.search(r'\b(?:BRL|USD|EUR|CNY|RMB)\b|[$€¥￥]', label, re.I)):
                     stem, _, suffix = key.rpartition('_')
                     suffixes = {'mean': '平均值', 'sum': '合计', 'median': '中位数', 'min': '最小值',
                                 'max': '最大值', 'std': '标准差', 'count': '有效记录数', 'nunique': '去重数量'}
                     label = (f'{stem} {suffixes[suffix]}' if stem and suffix in suffixes else
-                             ''.join(words.get(token, token) for token in tokens))
+                             ''.join(words.get(token, token) for token in label_tokens))
                 if NUMBER.search(label):
                     continue
+                unit = definition.get('unit') if isinstance(definition, dict) else None
+                if not unit and re.search(r'(?:^|_)(?:pct|percent|rate|share|ratio)(?:_|$)', key):
+                    unit = '%'
                 prefix = ''
                 if len(analyses) > 1 and len(analysis.input_versions) == 1:
                     fid = next(iter(analysis.input_versions))
@@ -453,8 +470,8 @@ class ReportService:
                 if identity in seen:
                     continue  # Preserve the first registered, full-precision result.
                 seen.add(identity)
-                records.append(dict(key=key, label=self._clean(prefix + label), tokens=tokens, value=value,
-                                    unit=definition.get('unit') if isinstance(definition, dict) else None))
+                records.append(dict(key=key, label=self._clean(prefix + label), tokens=label_tokens, value=value,
+                                    unit=unit, period=period))
         return records
 
     @staticmethod
@@ -462,13 +479,63 @@ class ReportService:
         aliases = {'avg': ('平均', '人均', '均值'), 'mean': ('平均', '人均', '均值'),
                    'payment': ('支付', '付款'), 'revenue': ('销售', '收入'), 'sales': ('销售',),
                    'latency': ('响应时间', '耗时', '延迟'), 'cost': ('成本',), 'count': ('数量', '多少'),
-                   'median': ('中位数',), 'repeat': ('复购',), 'single': ('单次',)}
+                   'median': ('中位数',), 'repeat': ('复购',), 'single': ('单次',),
+                   'pct': ('占比', '比例', '百分比', '率'), 'percent': ('占比', '比例', '百分比', '率'),
+                   'rate': ('占比', '比例', '率'), 'share': ('占比', '份额'), 'ratio': ('比例', '比率'),
+                   'freight': ('运费',), 'total': ('合计', '总额', '总计'), 'price': ('金额', '价格'),
+                   'orders': ('订单',), 'quantity': ('数量',), 'amount': ('金额',)}
         request = request.casefold()
         score = sum(3 for token in item['tokens'] for term in (*aliases.get(token, ()), token) if term in request)
         label = item['label']
         score += sum(1 for index in range(len(label) - 1)
                      if re.fullmatch(r'[\u4e00-\u9fff]{2}', label[index:index + 2]) and label[index:index + 2] in request)
         return score
+
+    def _period_comparison(self, records, request):
+        """Compare the same measure across explicit periods.
+
+        Grouped SQL keys may appear as `2017_freight_pct` or
+        `freight_pct_2017`; `_conclusion_metrics` removes the year from the
+        label and records it separately. Grouping by the remaining measure
+        lets the report state a real year-over-year comparison with the unit
+        and direction, instead of falling back to a single-metric sentence.
+        """
+        if not re.search(r'比较|对比|差异|关系|高低|相比|变化|compare|versus|\bvs\b', request, re.I):
+            return None
+        groups: dict[str, list[dict]] = {}
+        for record in records:
+            if not record.get('period') or record['value'] is None:
+                continue
+            if isinstance(record['value'], (dict, list, bool)):
+                continue
+            measure = '_'.join(record['tokens']) or record['key']
+            groups.setdefault(measure, []).append(record)
+        candidates = []
+        for measure, items in groups.items():
+            if len(items) < 2:
+                continue
+            ordered = sorted(items, key=lambda item: int(item['period']))
+            left, right = ordered[0], ordered[-1]
+            try:
+                av, bv = Decimal(str(left['value'])), Decimal(str(right['value']))
+            except (InvalidOperation, ValueError):
+                continue
+            if not av.is_finite() or not bv.is_finite():
+                continue
+            relation = '上升' if bv > av else '下降' if bv < av else '持平'
+            percent = (left['unit'] or right['unit']) == '%'
+            label = '占比' if percent else (left['label'] or measure)
+            first = format_metric_value(left['value'], left['unit'] or '')
+            second = format_metric_value(right['value'], right['unit'] or '')
+            text = (f"{left['period']}年{label}为{first}，"
+                    f"{right['period']}年{label}为{second}，两年{label}{relation}。")
+            score = sum(self._conclusion_relevance(item, request) for item in ordered)
+            candidates.append((score, text, relation != '持平'))
+        if not candidates:
+            return None
+        # An observed change is more informative than an unchanged pair.
+        best = max(candidates, key=lambda item: (item[0], item[2]))
+        return self._clean(best[1] + '该比较描述已登记结果的差异，不代表因果关系。')
 
     def _comparison_conclusion(self, records, request):
         if not re.search(r'比较|对比|差异|关系|高低|相比|compare|versus|\bvs\b', request, re.I):
@@ -493,7 +560,9 @@ class ReportService:
                     if not prefix or prefix == len(a) or prefix == len(b):
                         continue
                     measure = a[:prefix]
-                if not any(word in measure for word in ('avg', 'mean', 'median', 'payment', 'revenue', 'sales', 'latency', 'cost')):
+                if not any(word in measure for word in ('avg', 'mean', 'median', 'payment', 'revenue', 'sales',
+                                                           'latency', 'cost', 'pct', 'percent', 'share', 'ratio', 'rate',
+                                                           'conversion', 'margin', 'growth')):
                     continue
                 operators = {'avg': 'mean', 'mean': 'mean', 'sum': 'sum', 'total': 'sum',
                              'median': 'median', 'count': 'count', 'min': 'min', 'max': 'max'}
@@ -586,7 +655,8 @@ class ReportService:
                     svg=markup, raw=raw, svg_artifact_id=svg_artifact.artifact_id if svg_artifact else None,
                     preview_artifact_id=png_artifact.artifact_id if png_artifact else None)
 
-    def _context(self, task, analyses, title, narrative, version, component_state=None, display_counts=()):
+    def _context(self, task, analyses, title, narrative, version, component_state=None, display_counts=(),
+                 policy_refs=None):
         indexed = {a.analysis_id: a for a in analyses}
         from src.report_edits import registered_chart_spec
         self._top_display_counts=set(display_counts)
@@ -670,6 +740,16 @@ class ReportService:
             sections.append(dict(heading=self._prose(section.get('heading', '分析结果'), indexed),
                 text=self._prose(section.get('text', ''), indexed), metrics=refs,
                 table_ids=section.get('table_ids', []), chart_ids=section.get('chart_ids', [])))
+        if policy_refs:
+            citations = []
+            for ref in policy_refs:
+                text = str(ref.get('text') or '').strip()
+                if not text:
+                    continue
+                citations.append(f"《{ref.get('name') or '制度'}》{ref.get('location') or ''}：{text[:1000]}")
+            if citations:
+                sections.insert(0, dict(heading='制度依据', text=self._clean('；'.join(citations[:3])),
+                                        metrics=[], table_ids=[], chart_ids=[]))
         extra_limits = narrative.get('limitations', [])
         if not isinstance(extra_limits, list):
             raise StoreError('limitations must be a list', 422, 'invalid_narrative')
@@ -986,7 +1066,7 @@ class ReportService:
                  formats: list[str] | None = None, *, layout: dict | None = None, base_report_id: str | None = None,
                  text_replacements: list[dict] | None = None,
                  chart_changes: list[dict] | None = None, section_edits: list[dict] | None = None,
-                 revision_patch: dict | None = None) -> ReportResult:
+                 revision_patch: dict | None = None, policy_refs: list[dict] | None = None) -> ReportResult:
         if layout is not None and not isinstance(layout, dict):
             raise StoreError('Invalid report layout options', 422, 'invalid_layout')
         base = self.read_report(task, base_report_id) if base_report_id else None
@@ -1073,7 +1153,8 @@ class ReportService:
         try:
             context = self._context(task, analyses, '数据分析报告' if auto_title else title or '数据分析报告',
                 narrative, version, component_state,
-                display_counts=[edit.top_n for edit in chart_edits if edit.top_n is not None])
+                display_counts=[edit.top_n for edit in chart_edits if edit.top_n is not None],
+                policy_refs=policy_refs)
         except NeedAnalysis as exc:
             return ReportResult(status='need_analysis', analysis_ids=[a.analysis_id for a in analyses],
                                 validation_summary={'reason_code': exc.reason_code}, supplement_request=str(exc))

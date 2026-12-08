@@ -52,7 +52,7 @@ def test_http_oauth_handshake_rbac_and_revocation(tmp_path, isolated_postgres):
             scope=scope,workspace_id='default'),key,algorithm='RS256',headers={'kid':'local-integration'})
     async def exercise():
         import httpx
-        async with httpx.AsyncClient(headers={'Authorization':'Bearer '+token()}) as client:
+        async with httpx.AsyncClient(trust_env=False, headers={'Authorization':'Bearer '+token()}) as client:
             async with streamable_http_client(resource,http_client=client) as (read,write,_):
                 async with ClientSession(read,write) as session:
                     await session.initialize()
@@ -64,7 +64,7 @@ def test_http_oauth_handshake_rbac_and_revocation(tmp_path, isolated_postgres):
                         conn.execute("DELETE FROM ds_platform.memberships WHERE user_id='reader'")
                     revoked=await session.call_tool('list_sessions',{})
                     assert revoked.isError  # same valid token, live grant rechecked
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(trust_env=False) as client:
             unauth=await client.post(resource,json={'jsonrpc':'2.0','id':1,'method':'initialize','params':{}})
             assert unauth.status_code==401
     try:

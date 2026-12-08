@@ -16,7 +16,20 @@ def match_metric_question(task, bundle=None, reference_date=None):
             or task.constraints.get('report_revision')):
         return None
     text = re.sub(r'[\s，,。.!！?？:：；;、]', '', task.request).casefold()
-    text = re.sub(r'^(?:请问|请|帮我|查询|查看|统计|计算|olist)+', '', text)
+    text = re.sub(r'^(?:请问|请|帮我|查询|查看|统计|计算|olist的?)+', '', text)
+    text = re.sub(r'(?:只给|仅给|只需要|仅返回|只返回)(?:出)?(?:最终)?(?:结论|答案|结果)$', '', text)
+    # Consume recognised filters in full. A residual qualifier must fall
+    # through to the analyst instead of silently broadening the SQL scope.
+    states = []
+    state = re.search(r'(?:只看|仅看)客户(?:所在)?州为([a-z]{2})的订单$', text)
+    if state:
+        states = [state[1].upper()]
+        text = text[:state.start()]
+    suffix = re.search(r'(?:只看|仅看)(\d{4}年(?:\d{1,2}月)?)购买的订单$', text)
+    if suffix:
+        if re.match(r'^(?:今年|\d{4}年)', text):
+            return None
+        text = suffix[1] + text[:suffix.start()]
     start = end = None
     if reference_date and text.startswith('今年'):
         text = str(reference_date.year) + '年' + text[2:]
@@ -29,7 +42,8 @@ def match_metric_question(task, bundle=None, reference_date=None):
         end = (date(year + (month == 12), month % 12 + 1, 1) if period[2]
                else date(year + 1, 1, 1)).isoformat()
         text = text[period.end():]
-    text = re.sub(r'(?:只给|仅给|只需要|仅返回|只返回)(?:出)?(?:最终)?(?:结论|答案|结果)$', '', text)
+    without_freight = text.endswith('不含运费')
+    text = text.removesuffix('不含运费')
     unique_annotation = bool(re.search(r'(?:使用|按)customer_unique_id去重$', text))
     text = re.sub(r'(?:使用|按)customer_unique_id去重$', '', text)
     text = re.sub(r'(?:是多少|有多少|为多少|多少|是什么|总计多少|合计多少)$', '', text)
@@ -40,10 +54,18 @@ def match_metric_question(task, bundle=None, reference_date=None):
             continue
         if unique_annotation and metric['id'] != 'delivered_customer_count':
             return None
-        allowed = task.database_tables.get('olist')
-        if allowed is not None and not set(metric['tables']).issubset(allowed):
+        if without_freight and metric['id'] not in {'delivered_item_gmv', 'delivered_item_aov'}:
             return None
-        return dict(source_id='olist', metric_id=metric['id'], start_date=start, end_date=end)
+        tables = set(metric['tables'])
+        if states:
+            tables.add('olist.customers')
+        allowed = task.database_tables.get('olist')
+        if allowed is not None and not tables.issubset(allowed):
+            return None
+        result = dict(source_id='olist', metric_id=metric['id'], start_date=start, end_date=end)
+        if states:
+            result['customer_states'] = states
+        return result
     return None
 
 
@@ -51,7 +73,7 @@ def catalog(query='', bundle=None):
     return metric_definitions(bundle, query)
 
 
-def compile_metric(metric_id, start_date=None, end_date=None, *, bundle=None):
+def compile_metric(metric_id, start_date=None, end_date=None, *, bundle=None, customer_states=()):
     from pydantic import ValidationError
     from src.semantic_query import SemanticQuery, compile_query
 
@@ -59,7 +81,8 @@ def compile_metric(metric_id, start_date=None, end_date=None, *, bundle=None):
     if metric is None:
         raise StoreError('Unknown catalog metric', 404, 'metric_not_found')
     try:
-        query = SemanticQuery(metric_ids=[metric_id], start_date=start_date, end_date=end_date)
+        query = SemanticQuery(metric_ids=[metric_id], start_date=start_date, end_date=end_date,
+                              customer_states=list(customer_states))
     except ValidationError:
         raise StoreError('Invalid ISO date or end date must be after start date', 422, 'invalid_metric_date') from None
     compiled = compile_query(query, bundle)
@@ -76,8 +99,9 @@ def run_metric_task(task, store, event, cancel_check):
     store.update_task(task.task_id, stage='analysis', stages=['understanding', 'analysis'])
     event('agent_assigned', '按已确认的指标口径直接查询数据库', role='main', target='analyst')
     runtime.consume('analyst', 'run_business_metric')
-    bundle = SemanticGovernance(store).task_bundle(task)
-    compiled = compile_metric(args['metric_id'], args.get('start_date'), args.get('end_date'), bundle=bundle)
+    bundle = SemanticGovernance.for_task(store, task).task_bundle(task)
+    compiled = compile_metric(args['metric_id'], args.get('start_date'), args.get('end_date'),
+                              bundle=bundle, customer_states=args.get('customer_states', ()))
     try:
         snapshot = runtime.database.query_semantic(task, args['source_id'],
             SemanticQuery.model_validate(compiled['query']), cancel_check)
@@ -97,7 +121,8 @@ def run_metric_task(task, store, event, cancel_check):
         display = format(number, ',.0f') if metric['unit'] in {'单', '人'} else format(number, ',.2f')
     period = (f'（购买时间 {args["start_date"]} 至 {args["end_date"]}，结束日不含）'
               if args.get('start_date') and args.get('end_date') else '')
-    answer = f'{metric["name"]}{period}：{display}' + (f' {metric["unit"]}。' if value is not None else '。')
+    region = f'（客户所在州 {"、".join(args["customer_states"])}）' if args.get('customer_states') else ''
+    answer = f'{metric["name"]}{period}{region}：{display}' + (f' {metric["unit"]}。' if value is not None else '。')
     if snapshot['semantic_plan'].get('coverage', {}).get('partial'):
         answer += '所选区间仅部分有数据覆盖。'
     if getattr(store.settings, 'sse_stream_enabled', False):
@@ -148,14 +173,14 @@ def run_structured_task(task, store, event, cancel_check):
         validate_trend(request, store.settings)
     if release := task.constraints.get('semantic_query_release_sha256'):
         from src.semantic_governance import SemanticGovernance
-        if digest(SemanticGovernance(store).task_bundle(task, check_actor=True)) != release:
+        if digest(SemanticGovernance.for_task(store, task).task_bundle(task, check_actor=True)) != release:
             raise StoreError('统计口径版本已更新，请重新提问后使用新卡片。', 409, 'semantic_release_changed')
     runtime = TaskRuntime(task, store, event, cancel_check)
     store.update_task(task.task_id, stage='analysis', stages=['understanding', 'analysis'])
     event('agent_assigned', '执行已校验的语义查询', role='main', target='analyst')
     runtime.consume('analyst', 'run_business_query')
     try:
-        snapshot = runtime.database.query_semantic(task, 'olist', request.query, cancel_check)
+        snapshot = runtime.database.query_semantic(task, request.query.source_id, request.query, cancel_check)
     except StoreError as exc:
         if exc.code in {'semantic_period_not_covered', 'semantic_comparison_unavailable'}:
             return dict(status='waiting_user', final_response=str(exc), report_ids=[], analysis_ids=[])

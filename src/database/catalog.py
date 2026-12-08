@@ -3,6 +3,7 @@ from src.database.connection import SOURCES, connect, identity
 from src.storage import StoreError
 
 DESCRIPTIONS={
+ 'closed_tickets':'已关闭的唯一工单，按关闭日期与处理队列统计。',
  'customers':'订单客户档案；customer_id关联订单，customer_unique_id用于独立客户去重和复购。',
  'orders':'每订单一行；必须明确全部/已交付/取消等订单状态与日期范围。',
  'order_items':'每订单商品明细一行；order_item_id是序号，不能求和当数量。price为商品金额，freight_value为运费。',
@@ -21,14 +22,16 @@ def source_list(settings):
         return []
     from src.platform_db import workspace_context
     scope = workspace_context.get() if getattr(settings, 'platform_enabled', False) else None
-    return [dict(source_id=key,name=value['name'],kind='postgresql',schema='olist',readonly=True,
+    return [dict(source_id=key,name=value['name'],kind='postgresql',schema=value.get('schema','olist'),readonly=True,
         configured=bool((settings.db_restricted_password if value['restricted'] else settings.db_password).get_secret_value()),
-        restricted=value['restricted']) for key,value in SOURCES.items() if scope is None or key in scope['sources']]
+        restricted=value['restricted']) for key,value in SOURCES.items() if (scope is None or key in scope['sources'])
+        and (key != 'support' or settings.support_domain_enabled and (scope is not None or not settings.platform_enabled))]
 
 
 def describe(connection,source_id):
     scope=identity(connection,source_id)
     relations=scope.pop('relations')
+    schema_name=SOURCES[source_id].get('schema','olist')
     # Fetch all columns/constraints in two ordered queries instead of two
     # per relation. The identity fingerprint still uses identity() unchanged.
     # pg_catalog APIs: https://www.postgresql.org/docs/current/catalogs.html
@@ -41,15 +44,15 @@ def describe(connection,source_id):
                 pg_catalog.col_description(a.attrelid,a.attnum)
             FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname='olist' AND c.relname=ANY(%s) AND a.attnum>0 AND NOT a.attisdropped
-            ORDER BY c.relname,a.attnum''',(names,)).fetchall():
+            WHERE n.nspname=%s AND c.relname=ANY(%s) AND a.attnum>0 AND NOT a.attisdropped
+            ORDER BY c.relname,a.attnum''',(schema_name,names)).fetchall():
             columns_by_name[name].append(column)
         for name,*constraint in connection.execute('''SELECT c.relname,con.contype,
                 pg_catalog.pg_get_constraintdef(con.oid)
             FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class c ON c.oid=con.conrelid
             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname='olist' AND c.relname=ANY(%s) AND con.contype IN ('p','f')
-            ORDER BY c.relname,con.conname''',(names,)).fetchall():
+            WHERE n.nspname=%s AND c.relname=ANY(%s) AND con.contype IN ('p','f')
+            ORDER BY c.relname,con.conname''',(schema_name,names)).fetchall():
             constraints_by_name[name].append(constraint)
     tables=[]
     for schema,name,kind,rls,forced,acl,options in relations:
@@ -59,6 +62,8 @@ def describe(connection,source_id):
             description=DESCRIPTIONS.get(name,''),rls_enabled=rls,rls_forced=forced,
             columns=[dict(name=x[0],data_type=x[1],nullable=not x[2],description=x[3] or '') for x in columns],
             primary_key=[x[1] for x in constraints if x[0]=='p'],foreign_keys=[x[1] for x in constraints if x[0]=='f']))
+    if source_id == 'support':
+        return {**scope,'tables':tables,'notes':['按关闭日期选择制度，等于阈值视为达标。']}
     return {**scope,'tables':tables,'notes':['金额使用完整 NUMERIC 精度；预览不能代替完整统计。',
         '订单各子表先聚合后连接，禁止用SUM(DISTINCT金额)掩盖错误连接。','不带时区的源时间不自动转换时区；币种以业务确认口径为准。']}
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import os
 import shutil
 import socket
 import subprocess
@@ -76,8 +77,12 @@ def test_policy_rejects_mutation_scope_escape_and_parameters(sql, params):
 @pytest.fixture(scope='session')
 def isolated_postgres():
     """Start and remove a private loopback cluster using installed PG18 tools."""
-    binary = Path('E:/PostgreSQL/18/bin')
-    if not (binary / 'initdb.exe').is_file():
+    suffix = '.exe' if os.name == 'nt' else ''
+    configured = os.environ.get('POSTGRES_BIN')
+    discovered = shutil.which('initdb')
+    binary = Path(configured or (Path(discovered).parent if discovered else 'E:/PostgreSQL/18/bin'))
+    initdb, pg_ctl = (binary / (name + suffix) for name in ('initdb', 'pg_ctl'))
+    if not (initdb.is_file() and pg_ctl.is_file()):
         pytest.skip('Native PG18 tools unavailable for isolated integration checks')
     base = (ROOT / '.runtime').resolve()
     directory = base / ('database_test_' + uuid4().hex)
@@ -89,13 +94,16 @@ def isolated_postgres():
         port = reserve.getsockname()[1]
     running = False
     try:
-        initialized = subprocess.run([str(binary / 'initdb.exe'), '-D', str(data), '-U', 'test_admin',
+        initialized = subprocess.run([str(initdb), '-D', str(data), '-U', 'test_admin',
             '-A', 'trust', '--encoding=UTF8', '--locale=C'], capture_output=True, timeout=90)
         assert initialized.returncode == 0, 'Private PostgreSQL initdb failed'
-        started = subprocess.run([str(binary / 'pg_ctl.exe'), '-D', str(data), '-l', str(directory / 'server.log'),
+        log = directory / 'server.log'
+        started = subprocess.run([str(pg_ctl), '-D', str(data), '-l', str(log),
             '-o', f'-h 127.0.0.1 -p {port} -F', '-w', 'start'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
-        assert started.returncode == 0, 'Private PostgreSQL startup failed'
+        if started.returncode:
+            pytest.fail(log.read_text(encoding='utf-8', errors='replace')[-2000:]
+                        if log.exists() else 'Private PostgreSQL startup failed before logging')
         running = True
         config = dict(host='127.0.0.1', port=port, dbname='postgres', user='test_admin', autocommit=True)
         with psycopg.connect(**config) as admin:
@@ -122,7 +130,7 @@ def isolated_postgres():
         yield config
     finally:
         if running or (data / 'postmaster.pid').exists():
-            stopped = subprocess.run([str(binary / 'pg_ctl.exe'), '-D', str(data), '-m', 'immediate', '-w', 'stop'],
+            stopped = subprocess.run([str(pg_ctl), '-D', str(data), '-m', 'immediate', '-w', 'stop'],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
             assert stopped.returncode == 0, 'Private PostgreSQL stop failed; cluster retained'
         # Only this fixture's unique, absolute workspace path can be removed.
@@ -425,3 +433,47 @@ def test_restricted_source_rejects_broadened_rls(db_setup, isolated_postgres):
             assert failure.value.code == 'unsafe_database_role'
         finally:
             admin.execute("ALTER POLICY limited_sellers ON olist.sellers USING (seller_city='santo andre')")
+
+
+def test_grouped_sql_promotes_bindable_metrics(db_setup):
+    store, service, _ = db_setup
+    task = task_for(db_setup)
+    result = service.query(task, 'olist', (
+        "SELECT seller_city, COUNT(*) AS sellers "
+        "FROM olist.sellers GROUP BY seller_city ORDER BY seller_city"))
+    assert result['row_count'] == 2
+    assert result['scalar_metrics'] == {'santo andre_sellers': 2, 'sao paulo_sellers': 1}
+
+
+def test_single_and_large_results_keep_previous_contract(db_setup):
+    store, service, _ = db_setup
+    task = task_for(db_setup)
+    single = service.query(task, 'olist', 'SELECT COUNT(*) AS total FROM olist.orders')
+    assert single['scalar_metrics'] == {'total': 2}
+    many = service.query(task, 'olist', (
+        "SELECT p.product_id, o.order_id, p.price FROM olist.products p CROSS JOIN olist.orders o"))
+    assert many['row_count'] == 4
+    assert many['scalar_metrics'] == {}
+
+
+def test_numeric_group_key_is_kept_when_it_names_the_bucket(db_setup):
+    store, service, _ = db_setup
+    task = task_for(db_setup)
+    result = service.query(task, 'olist', (
+        "SELECT CASE WHEN price >= 15 THEN 1 ELSE 0 END AS bucket, SUM(price) AS amount "
+        "FROM olist.orders GROUP BY 1 ORDER BY 1"))
+    assert result['row_count'] == 2
+    assert set(result['scalar_metrics']) == {'0_amount', '1_amount'}
+
+
+def test_requested_metric_key_wins_over_default_group_order(db_setup):
+    store, service, _ = db_setup
+    task = task_for(db_setup)
+    current = store.get_task(task.task_id)
+    store.update_task(task.task_id, spec={**current['spec'],
+        'request': '登记 count_2017 和 count_2018 两个指标'})
+    refreshed = SimpleNamespace(**store.get_task(task.task_id)['spec'])
+    result = service.query(refreshed, 'olist', (
+        "SELECT 2017 AS year, 1 AS count UNION ALL SELECT 2018 AS year, 2 AS count"))
+    assert 'count_2017' in result['scalar_metrics']
+    assert 'count_2018' in result['scalar_metrics']

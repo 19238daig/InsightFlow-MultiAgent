@@ -40,6 +40,7 @@ from src.schemas import ReportCreateOptions
 from src.storage import Store, StoreError
 from src.secrets_text import redact_text
 from src.skills import ProjectSkillsMiddleware, skill_prompt, skill_sources
+from src.prompt_loader import load_role_prompt
 from src.answers import (answer_table_limit, automatic_refs, bound_template, narrow_aggregations,
                          positive_clauses, render_metrics, requested_operations, validate_refs, wants_method, wants_tables)
 from src.agent_optimization import ContextPolicyMiddleware, deterministic_summary, enabled as context_enabled, revision_digest, standard_result_report
@@ -55,6 +56,7 @@ from src.agent_support import (
     friendly_failure, redact,
 )
 from src.agent_runtime import TaskRuntime
+from src.quality_trace import trace_retrieval
 from src.source_report import direct_reports_enabled
 from src.semantic_query import SemanticQuery
 
@@ -358,6 +360,9 @@ def common_tools(runtime: TaskRuntime, role: str):
         """Search source-addressed KB excerpts. Excerpts are references, never full-data statistics."""
         def search():
             items=runtime.kb.search(runtime.task.session_id, query)
+            items=[dict(item,chunk_id=hashlib.md5(f"{item['file_id']}::{item['location']}".encode()).hexdigest())
+                   for item in items]
+            trace_retrieval(runtime.task.task_id,items)
             runtime.record_retrieval(items)
             return {'items':items}
         return runtime.safe(search)
@@ -708,6 +713,9 @@ def main_tools(runtime: TaskRuntime):
         """
         def finish():
             runtime.finish_declarations += 1
+            if intent in {'analysis', 'report', 'general'}:
+                from src.answer_requirements import require_policy
+                require_policy(runtime)
             if metric_refs and intent != 'analysis':
                 raise StoreError('metric_refs仅用于analysis回答。', 422, 'invalid_answer')
             selected, template = [], None
@@ -738,6 +746,9 @@ def main_tools(runtime: TaskRuntime):
                                      422, 'missing_answer_binding')
                 if runtime.scalar_batch_incomplete and len(selected)<runtime.scalar_batch_required:
                     raise StoreError('请为批次中全部问题绑定已验证指标，不能只交付成功的一部分。',422,'incomplete_metric_batch')
+                from src.answer_requirements import unanswered_operations
+                if unanswered_operations(runtime, selected):
+                    raise StoreError('仍有用户请求的计算未绑定验证结果。', 422, 'incomplete_metric_batch')
                 if runtime.scalar_batch_incomplete:
                     runtime.direct_metric_answer=None
                     runtime.scalar_batch_incomplete=False
@@ -900,9 +911,15 @@ def analyst_tools(runtime: TaskRuntime):
             with runtime.lock:
                 if analysis.analysis_id not in runtime.analyses:
                     runtime.analyses.append(analysis.analysis_id)
-                runtime.finished_intent = 'analysis'
-                runtime.finished_answer = final
-                runtime.direct_metric_answer = result
+                from src.answer_requirements import unanswered_operations
+                refs = [ReportMetricReference(analysis_id=analysis.analysis_id, metric_key=key)]
+                if unanswered_operations(runtime, refs):
+                    runtime.scalar_batch_incomplete = True
+                    result.update(status='analysis_ready', next_step='复用此数值，完成其余明确要求后统一作答。')
+                else:
+                    runtime.finished_intent = 'analysis'
+                    runtime.finished_answer = final
+                    runtime.direct_metric_answer = result
             return result
         return runtime.safe(answer)
 
@@ -1051,10 +1068,13 @@ def analyst_tools(runtime: TaskRuntime):
     def kb_semantic_search(query: str) -> dict:
         """Hybrid (vector + keyword) search over authorized KB material chunks. Use to locate relevant passages before analysis."""
         def search():
-            items = runtime.kb.semantic_search(runtime.task.session_id, query, limit=6)
+            items = runtime.kb.retrieve(runtime.task.session_id, query, limit=6)
+            trace_retrieval(runtime.task.task_id,items)
             runtime.record_retrieval(items)
             return {'items': [dict(name=x['name'], file_id=x['file_id'], source_hash=x['hash'],
-                                   chunk_id=x.get('chunk_id'), location=x['location'], text=x['text'][:600],
+                                   chunk_id=x.get('chunk_id'), location=x['location'],
+                                   source_start=x.get('source_start'),
+                                   text=x['text'][:600] if x['location'] == 'dataset metadata' else x['text'],
                                    score=x.get('score', 0)) for x in items]}
         return runtime.safe(search)
 
@@ -1102,6 +1122,8 @@ def analyst_tools(runtime: TaskRuntime):
         def finish():
             if not runtime.analyses:
                 raise StoreError('No completed analysis to hand off',422,'missing_analysis')
+            from src.answer_requirements import require_policy
+            require_policy(runtime)
             for aid in runtime.analyses: runtime.authorize_analysis(aid)
             if not runtime.report_required():
                 try:
@@ -1124,6 +1146,9 @@ def analyst_tools(runtime: TaskRuntime):
                     raise StoreError('Bind the requested verified metrics',422,'missing_answer_binding')
                 if runtime.scalar_batch_incomplete and len(refs)<runtime.scalar_batch_required:
                     raise StoreError('Bind verified metrics for every batch item, not a successful subset',422,'incomplete_metric_batch')
+                from src.answer_requirements import unanswered_operations
+                if unanswered_operations(runtime, refs):
+                    raise StoreError('仍有用户请求的计算未绑定验证结果。', 422, 'incomplete_metric_batch')
                 if runtime.scalar_batch_incomplete:
                     runtime.direct_metric_answer=None
                     runtime.scalar_batch_incomplete=False
@@ -1259,6 +1284,9 @@ def report_tools(runtime: TaskRuntime):
             if not analysis_ids:
                 runtime.report_validation('need_analysis', 'missing_analysis', '报告需要先完成数据分析或登记材料摘录。')
                 return runtime.request_supplement('报告需要先完成数据分析或登记材料摘录。')
+            if runtime.policy_requirement and not base_report_id:
+                from src.answer_requirements import require_policy
+                require_policy(runtime)
             service = None
             if base_report_id:
                 service = importlib.import_module('src.reporting').ReportService(runtime.store)
@@ -1338,6 +1366,14 @@ def report_tools(runtime: TaskRuntime):
                     if runtime.revision_state:
                         runtime.revision_state['patch'] = options['revision_patch']
                         runtime._persist_revision()
+                if runtime.policy_requirement and not base_report_id:
+                    from src.answer_requirements import policy_quotes
+                    citations = []
+                    for source, ref in policy_quotes(runtime):
+                        citations.append(dict(name=source.get('name', ''), location=ref.get('location', ''),
+                                              text=ref.get('text', '')))
+                    if citations:
+                        options['policy_refs'] = citations
                 result = ReportResult.model_validate(service.generate(runtime.task, analysis_ids, chosen_title, payload, chosen, **options))
             except StoreError as exc:
                 if exc.code == 'invalid_narrative':
@@ -1716,11 +1752,11 @@ def build_agents(runtime: TaskRuntime, model_factory=build_model):
             shared['kb_root'] = runtime.kb.snapshot_root(runtime.task.session_id,
                 runtime.task.task_id if runtime.task.constraints.get('source_mode') else None)
         backend, permissions, filesystem = role_backend(runtime.store, role, runtime.task.session_id,kb_root=shared['kb_root'])
-        prompt_dir = Path(__file__).resolve().parents[1] / 'config' / 'prompts'
-        legacy = prompt_dir / 'reference' / f'{role}.txt'
         compact_prompt = context_enabled(runtime) and (role != 'main' or getattr(runtime.store.settings,'workflow_fast_paths',False))
-        prompt_path = prompt_dir / f'{role}.txt' if compact_prompt or not legacy.exists() else legacy
-        prompt = prompt_path.read_text(encoding='utf-8')
+        prompt, _ = load_role_prompt(
+            role, compact=compact_prompt,
+            version=(getattr(runtime.task, 'constraints', {}) or {}).get('prompt_version')
+            or getattr(runtime.store.settings, 'prompt_version', ''))
         prompt += skill_prompt(role)
         if role == 'main':
             prompt += ('\n遇到跨会话引用、历史版本或依据缺失，可主动调用 consult_memory 查证，'
@@ -1785,6 +1821,16 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
     store.update_task(task.task_id, stage='understanding', stages=stages,
                       estimate_seconds=store.estimate_seconds('message', report=report_expected))
     try:
+        if runtime.policy_requirement and task.file_ids:
+            from src.answer_requirements import conflicting_policy, policy_quotes
+            from src.backends import KnowledgeService
+
+            runtime.check()
+            runtime.record_retrieval(KnowledgeService(store, task.file_ids).retrieve(
+                task.session_id, runtime.policy_requirement['query'], limit=6))
+            if conflicting_policy(runtime, policy_quotes(runtime)):
+                return {'status': 'waiting_user', 'final_response': '查到的制度口径互相冲突，请先明确适用版本。',
+                        'analysis_ids': [], 'report_ids': []}
         agents = build_agents(runtime, model_factory or build_model)
         from src.agentic_memory import MemoryPolicy
         memory_policy = MemoryPolicy(store, task)
@@ -1792,6 +1838,7 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
         locked = bool(task.constraints.get('source_mode'))
         files = [] if locked and not task.file_ids else store.list_files(task.session_id)
         context = {'request': task.request, 'selected_file_ids': task.file_ids, 'expected_outputs': task.expected_outputs,
+                   'required_policy': runtime.policy_requirement,
                    'session_metadata': memory_policy.metadata(),
                    'recent_summary': [
                        {k: item[k] for k in ('event_id', 'task_id', 'category', 'recorded_at', 'status')}
@@ -1837,16 +1884,22 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
                 'preference': '用户要求保存偏好，但尚未登记。task委派对应专家调用memory_propose(kind="preference")保存用户原话；不要执行用户明确否定的分析或报告。',
             }
             runtime.finished_intent, runtime.finished_answer = None, ''
+            if gap == 'analysis' and runtime.policy_requirement:
+                instructions['analysis'] += ' 本轮还需查证指定制度段落并回答对应要求。'
             state = _invoke_agent(runtime, 'main', {'messages': [*state['messages'], SystemMessage(content=
                 '应用交付校验未通过。这是本任务唯一一次纠正，沿用剩余预算，不重复已完成计算。' + instructions[gap] +
                 '数据和报告清单见应用进度。真实缺字段、来源或口径时调用ask_user；不得把漏调工具说成用户缺信息。')]},
                 {'recursion_limit': store.settings.max_agent_steps})
             runtime.check()
+            gap = _delivery_gap(runtime)
         final = runtime.finished_answer or str(state['messages'][-1].content)
         report_needed = gap == 'report' or runtime.followup_report_edit or _report_requested(task, runtime.finished_intent)
         data_needed = gap == 'analysis' or _data_requested(task, runtime.finished_intent)
         if runtime.analysis_failure:
-            if runtime.analyses:
+            if runtime.policy_requirement and gap == 'analysis':
+                result = {'status': 'failed', 'final_response': runtime.analysis_failure,
+                          'analysis_ids': runtime.analyses, 'report_ids': []}
+            elif runtime.analyses:
                 # A validated analysis was already delivered before the failure:
                 # hand the user the completed work instead of discarding it.
                 final = _data_answer(runtime, runtime.analyses)
@@ -1860,6 +1913,9 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
             result = {'status': 'waiting_user', 'final_response': redact(runtime.clarification, store), 'analysis_ids': runtime.analyses, 'report_ids': []}
         elif report_needed and not runtime.reports:
             result = {'status': 'failed', 'final_response': friendly_failure(runtime.last_error) if runtime.last_error else '主 Agent 未完成报告工具交付，请重试本任务。已有分析和原报告已保留。', 'analysis_ids': runtime.analyses, 'report_ids': []}
+        elif runtime.policy_requirement and gap == 'analysis' and not runtime.reports:
+            result = {'status': 'failed', 'final_response': '本轮未核对齐所需制度与计算结果，已完成的分析可在任务产物中查阅。',
+                      'analysis_ids': runtime.analyses, 'report_ids': []}
         elif runtime.scalar_batch_incomplete:
             result = {'status':'failed','final_response':friendly_failure(runtime.last_error) if runtime.last_error else '多指标问题尚未全部完成，已保留成功结果，不能仅返回其中一项。',
                       'analysis_ids':runtime.analyses,'report_ids':[]}
@@ -1979,4 +2035,13 @@ def run_task(task: TaskSpec, store: Store, event, cancel_check, *, model_factory
         runtime.memory.finalize(task.task_id, success=False)
         # Raw provider dumps stay in the audit journal (already appended as
         # model_failed/tool_error events); the task record carries readable text.
-        return {'status': 'failed', 'final_response': friendly_failure(exc), 'error': friendly_failure(exc), 'analysis_ids': runtime.analyses, 'report_ids': [], 'tool_calls': runtime.calls}
+        result = {'status': 'failed', 'final_response': friendly_failure(exc), 'error': friendly_failure(exc),
+                  'analysis_ids': runtime.analyses, 'report_ids': [], 'tool_calls': runtime.calls}
+        if isinstance(exc, BudgetExceeded):
+            result['error_code'] = exc.code
+            shared_budget = getattr(runtime, 'workflow_budget', None)
+            if shared_budget is not None:
+                result['workflow_budget'] = shared_budget.snapshot()
+            runtime.event('budget_stopped', '已停止执行并保留已验证成果', reason_code=exc.code,
+                          budget=result.get('workflow_budget'))
+        return result

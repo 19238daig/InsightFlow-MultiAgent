@@ -38,19 +38,32 @@ def build_judge_model(settings: Settings):
     from langchain_openai import ChatOpenAI
     return ChatOpenAI(model=settings.judge_model or settings.main_model,
                       api_key=settings.api_key, base_url=settings.base_url,
-                      use_responses_api=False, max_tokens=512, timeout=60,
+                      use_responses_api=False, max_tokens=2048, timeout=60,
                       max_retries=1, temperature=0.0)
 
 
 def _extract_json(text: str) -> dict | None:
-    match = re.search(r'\{.*\}', str(text or ''), re.S)
-    if not match:
-        return None
-    try:
-        data = json.loads(match.group(0))
-        return data if isinstance(data, dict) else None
-    except (ValueError, TypeError):
-        return None
+    raw = str(text or '')
+    candidates = [
+        *re.findall(r'```(?:json)?\s*(\{.*?\})\s*```', raw, re.S),
+        *re.findall(r'\{[^{}]*\}', raw, re.S),
+        raw,
+    ]
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate.strip())
+            if isinstance(data, dict):
+                return data
+        except (ValueError, TypeError):
+            continue
+    match = re.search(r'\{.*\}', raw, re.S)
+    if match:
+        try:
+            data = json.loads(match.group(0))
+            return data if isinstance(data, dict) else None
+        except (ValueError, TypeError):
+            return None
+    return None
 
 
 def judge_answer(model, question: str, answer: str, expect_hints: list[str] | None = None) -> dict:
@@ -58,9 +71,15 @@ def judge_answer(model, question: str, answer: str, expect_hints: list[str] | No
     prompt = _PROMPT.format(question=question[:2000], answer=answer[:4000],
                             hints='；'.join(expect_hints or [])[:2000] or '（无）')
     try:
-        response = model.invoke(prompt)
-        content = getattr(response, 'content', response)
-        data = _extract_json(content)
+        data = None
+        for attempt in range(2):
+            instruction = prompt if attempt == 0 else (
+                prompt + '\n\n上次输出不是合法 JSON。只输出一个 JSON 对象，不要解释、不要 Markdown 代码块。')
+            response = model.invoke(instruction)
+            content = getattr(response, 'content', response)
+            data = _extract_json(content)
+            if data is not None:
+                break
         if data is None:
             return {'parse_ok': False, 'faithfulness': None, 'fabrication': None, 'issues': ['judge output not valid JSON']}
         faithfulness = data.get('faithfulness')

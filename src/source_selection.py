@@ -187,6 +187,21 @@ def _choose(task, store, files, available_databases, event, budget=None):
     if mode == 'none':
         question = '本轮设置为不用数据。若要查询数据或生成有来源的报告，请切换到自动选择或手动限定。'
         return Selection('no_data_mode', question=question if task.expected_outputs or DATA_QUESTION.search(task.request) else None)
+    if ('support' in available_databases and not (task.file_ids or task.analysis_ids or task.constraints.get('report_revision'))
+            and (task.database_source_ids == ['support'] or
+                 mode == 'auto' and enabled(store.settings, workspace_context.get()) and not task.database_source_ids
+                 and not any(task.constraints.get(k) for k in ('database_sources_explicit','database_tables_explicit','source_files_explicit')))):
+        from src.semantic_support import match_question
+        selection = match_question(task.request, SemanticGovernance(store,'support').active(), report=bool(task.expected_outputs))
+        if selection:
+            if task.expected_outputs and set(task.expected_outputs) != {'html'}:
+                return Selection('support_format',question='售后工单口径报告支持 HTML，请选择 HTML 格式。')
+            if selection.tables and 'support' in task.database_tables and not set(selection.tables['support']) <= set(task.database_tables['support']):
+                return Selection('scope_mismatch', question='当前选表范围没有包含获准的关闭工单表。')
+            if (not task.database_source_ids and '售后数据库' not in task.request and '售后工单库' not in task.request
+                    and any(item['name'] == '售后工单示例.csv' for item in files)):
+                return Selection('ambiguous_source', question='当前同时有售后数据库和售后工单示例.csv，请明确要查询的来源。')
+            return selection
     plan = task.constraints.get('agentic_report')
     if plan:
         from src.semantic_query import SemanticQuery, compile_query
@@ -331,6 +346,8 @@ def _choose(task, store, files, available_databases, event, budget=None):
         exact = match_metric_question(task.model_copy(update={'database_source_ids': ['olist']}), bundle, reference)
         if exact:
             tables = _metric_tables([bundle['metrics'][exact['metric_id']]], text)
+            if exact.get('customer_states') and 'olist.customers' not in tables:
+                tables.append('olist.customers')
             return Selection('approved_metric', sources=['olist'], tables={'olist': tables})
         ranked = RANK_REPORT.fullmatch(text.rstrip('。！？?!'))
         if ranked and task.expected_outputs in ([], ['html']):
@@ -426,7 +443,8 @@ def resolve_sources(task, store, event, cancel_check, *, budget=None):
             frozen = dict(files={item['file_id']: item['hash'] for item in records},
                           database={key: val['scope_fingerprint'] for key, val in catalogs.items()},
                           database_tables=tables, permission_sha256=digest(scope or {}),
-                          reference_date=datetime.now(ZoneInfo('America/Sao_Paulo')).date().isoformat())
+                          reference_date=datetime.now(ZoneInfo(
+                              'Asia/Shanghai' if sources == ['support'] else 'America/Sao_Paulo')).date().isoformat())
             previous = task.constraints.get('source_retry_selection')
             if previous and any(previous.get(key) != frozen[key] for key in ('files', 'database', 'database_tables')):
                 raise StoreError('重试时发现来源版本发生变化，请重新提交问题。', 409, 'source_selection_changed')
@@ -456,7 +474,7 @@ def resolve_sources(task, store, event, cancel_check, *, budget=None):
                 raise InterruptedError('Source selection cancelled')
             if not selection.question:
                 verify_bound(store, updated)
-                governance = SemanticGovernance(store)
+                governance = SemanticGovernance.for_task(store, updated)
                 if updated.constraints.get('semantic_release'):
                     governance.task_bundle(updated, check_actor=True)
                 else:

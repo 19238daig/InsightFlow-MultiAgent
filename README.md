@@ -1,32 +1,113 @@
-# InsightFlow MultiAgent
+# InsightFlow · Agentic Analytics
+
+**多 Agent 数据分析工作台 · RAG · 可复现评测**
 
 [![CI](https://github.com/19238daig/InsightFlow-MultiAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/19238daig/InsightFlow-MultiAgent/actions/workflows/ci.yml)
 
-InsightFlow MultiAgent 是一个基于 **React、FastAPI 和 Deep Agents** 的数据分析工作台。用户可以从网页或飞书提问，分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，并把结果生成为可追溯、可修订的 HTML 或 Excel 报告。
+InsightFlow 基于 **React、FastAPI、Deep Agents 和 LangChain RAG 适配层**，支持对 CSV、Excel、静态 HTML、PDF 和已授权的 PostgreSQL 数据进行自然语言问答。知识库支持混合检索、递归切片、页码引用和可选重排；分析结果可生成可追溯、可修订的 HTML 或 Excel 报告。
+
+从网页工作台或**飞书智能体机器人**都可以发起分析。在飞书里，用户可以点击结果卡推荐的问题继续追问，也可以直接领取对应版本的报告附件。 [查看飞书机器人功能与接入方式](#飞书机器人)
 
 > 仓库包含代码、配置模板、合成评测汇总和技能参考，不包含私人密钥、业务数据或运行账本。独立演示可通过脚本生成合成数据；交互式模型分析需要配置自己的模型服务。
 
-![数据分析工作台运行截图](docs/screenshots/workbench-chat.png)
+![InsightFlow Agentic Analytics 完整工作台，包含会话列表、功能导航、数据对话和报告卡片](docs/screenshots/workbench-chat.png)
 
 ## 阅读导航
 
-- [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书接入](#飞书机器人)
+- [快速开始](#快速开始windows-powershell) · [使用示例](#使用) · [飞书智能体机器人](#飞书机器人)
+- [Agent 框架与工作流编排](#agent-框架与工作流编排) · [RAG 流水线](#rag-流水线) · [评测快照](#评测快照)
 - [架构与任务流程](#架构与任务流程) · [PostgreSQL](#可选-postgresql) · [评测与可观测性](#评测与可观测性)
 - [故障排查](#故障排查) · [开发与测试](#开发与安全) · [独立演示与源码交付](#本地交付包)
+- [可复现评测与飞书演示](docs/portfolio-demo.md)
 
 ## 功能
 
 - **Agent 编排**：默认保留主控、分析、报告三角色；可启用七角色 DAG 工作流，按需加入规划、知识检索、SQL 分析与结果校验，支持有限并行、定点修复和节点检查点。四层记忆、按生效日查证及可复用报告流程见 [Agentic Memory 使用指南](docs/agentic-memory.md)。
-- **文件与知识库**：上传 CSV / Excel / HTML，单文件上限 1 GiB；所有角色可读取明确授权的知识库内容。
+- **文件与知识库**：上传 CSV / Excel / HTML / PDF，单文件上限 1 GiB；知识库支持语义切片与 LangChain 递归切片，所有角色可读取明确授权的知识库内容。
 - **PostgreSQL**：可选的只读 SQL 分析，支持来源/表范围选择、结果快照、哈希校验及受限身份示例。
 - **报告**：HTML 内嵌交互 SVG；Excel 保留图表预览。报告结论引用已登记指标，默认不复制原始数据整表。
-- **飞书机器人**：在私聊或群内 @ 提问，在结果卡上继续追问。通过固定菜单按版本领取附件。报告根据已验证的内容提炼标题，附件名附版本号与扩展名。配置与本地模拟验收见[飞书接入指南](docs/feishu-connector.md)。
+- **飞书智能体机器人**：支持私聊和群内 @ 提问。结果卡显示执行进度或分析结论，并根据本次分析提供可点击的后续问题。通过固定菜单可领取相应版本的报告，附件按报告内容命名并附带版本号。 [飞书接入指南](docs/feishu-connector.md)
 - **连续修订**：修改文字、章节、图表、Top N 或口径时保留原版，另存修订版；报告附件跟随对应的助手回复。
 - **执行与观测**：生成的 Python 在受限 Docker 中执行；界面显示分派记录、任务状态、响应时间和服务商实际返回的 Token 用量，支持流式进度。
 - **多 Worker**：可选 PostgreSQL 租约模式，支持会话互斥、过期接管、fencing、执行目录隔离及跨接管持久预算；已完成双实例故障注入，共享文件系统部署条件见专项验收文档。
 - **上下文优化**：按角色裁剪工具、复用有效分析、按需读取配置、保护完整需求并停止无进展循环。复杂分析仍可能需要较长时间。
 
+## 岗位能力映射（AI 应用开发实习）
+
+| 岗位关键词 | 项目入口 | 证据 |
+| --- | --- | --- |
+| Agent 编排 / Planning | [`src/agents.py`](src/agents.py) · [`src/workflows/`](src/workflows/) | 三角色默认路径；七角色 DAG、节点依赖、预算与检查点 |
+| Tool Use / 沙箱 | [`src/roles/registry.py`](src/roles/registry.py) · [`src/execution.py`](src/execution.py) | 角色工具白名单；禁网 Docker 沙箱 |
+| Memory | [`src/agentic_memory.py`](src/agentic_memory.py) | 四层记忆、生效日期、更正链、跨会话查证 |
+| RAG / PDF | [`src/retrieval.py`](src/retrieval.py) · [`src/pdf_ingest.py`](src/pdf_ingest.py) · [`src/langchain_rag/`](src/langchain_rag/) | BM25 + 向量 + RRF + 重排；LangChain 递归切片与 Retriever 适配；PDF 页码引用 |
+| 评测 / Harness | [`src/quality_eval.py`](src/quality_eval.py) · [`scripts/agent_harness.py`](scripts/agent_harness.py) | 质量报告、LLM-as-judge、可断点续跑的实验 harness |
+| Prompt 工程 | [`src/prompt_loader.py`](src/prompt_loader.py) · [`config/prompts/versions/`](config/prompts/versions/) | 版本化 Prompt 与 A/B 入口 |
+| 全栈交付 | [`frontend/`](frontend/) · [`src/api.py`](src/api.py) | React + TypeScript + FastAPI + SSE |
+
+完整映射、贡献说明与演示脚本见 [岗位能力映射](docs/portfolio/capability-map.md) · [个人贡献与 AI 辅助边界](docs/portfolio/contributions.md) · [3 分钟演示脚本](docs/portfolio/demo-runbook.md)。
+
 架构与边界见 [架构说明](docs/ARCHITECTURE.md)。
+
+## Agent 框架与工作流编排
+
+| 框架 | 在项目中的职责 | 实现入口 |
+| --- | --- | --- |
+| **Deep Agents** | 核心 Agent 框架。通过 `create_deep_agent()` 创建主控、数据分析和报告生成 Agent，并为各角色配置模型、提示词和工具。 | [`src/agents.py`](src/agents.py) |
+| **LangGraph** | 可选七角色工作流的调度框架。`StateGraph` 推进外层调度循环，应用层按依赖和预算调度业务节点。启用检查点后，可使用 SQLite 或 PostgreSQL 持久化调度状态。 | [`scheduler.py`](src/workflows/scheduler.py) · [`checkpoints.py`](src/workflows/checkpoints.py) |
+| **FastAPI** | 提供工作台的会话和任务 API，将请求交给任务服务。飞书机器人复用同一套任务服务。 | [`src/api.py`](src/api.py) · [`src/services.py`](src/services.py) |
+
+当前锁定版本为 `deepagents==0.7.30` 和 `langgraph==1.2.16`。默认使用三角色执行路径，设置 `WORKFLOW_V2_ENABLED=true` 后，符合条件的复杂任务可进入七角色工作流。 [依赖锁定](requirements.lock) · [七角色工作流配置](#七角色-dag-工作流)
+
+## RAG 流水线
+
+InsightFlow 的 RAG 是应用层自研链路；LangChain 提供递归切分与 `Document`/`Retriever` 适配，不接管权限、索引代际和引用。这样既引入成熟框架，又保留可审计的边界。
+
+```mermaid
+flowchart LR
+    F["CSV / Excel / HTML / PDF / MD"] --> P["解析<br/>data.py / pdf_ingest.py"]
+    P --> C["切片<br/>semantic 或 recursive"]
+    C --> I["索引<br/>sqlite-vec + manifest"]
+    Q["用户问题"] --> H["混合检索<br/>BM25 + 向量 + RRF"]
+    I --> H
+    H --> R["可选重排<br/>bge-reranker-v2-m3"]
+    R --> A["Agent 工具 / 引用"]
+```
+
+| 阶段 | 现状 |
+| --- | --- |
+| 文档解析 | CSV/Excel/HTML/MD/TXT；PDF 用 `pypdf` + `pdfplumber`，保留页码与表格块 |
+| 切片 | 默认 `config/kb_chunking.json` 的 `recursive`；也可用 `KB_CHUNK_STRATEGY=semantic` 回退 |
+| 递归切分 | LangChain `RecursiveCharacterTextSplitter`，中文分隔符 `。！？；，、`；每个 chunk 保留原文 `start/end` |
+| 向量 | `sqlite-vec` + bge-m3（Ollama），不可用时降级到本地确定性向量 |
+| 稀疏 | 自研 BM25（中文单字 + 英文词） |
+| 融合 | 自研 RRF |
+| 重排 | 可选 `sentence-transformers` + bge-reranker-v2-m3 |
+| 引用 | `file_id`、`source_hash`、`location`、`source_start/end`；PDF 可回到 `page N` |
+| 权限 | 返回前重新核对文件权限与 hash；越权/过期结果丢弃 |
+| 评测 | Recall@K / MRR / nDCG@K；PDF 与隔离语料对照 |
+
+### RAG 相关配置
+
+| 配置 | 默认 | 作用 |
+| --- | --- | --- |
+| `RAG_ENGINE` | `native` | `langchain` 时通过 `KnowledgeRetriever` 返回 LangChain `Document` |
+| `KB_CHUNK_STRATEGY` | 空（读取 `config/kb_chunking.json`） | `semantic` / `recursive` 切换 |
+| `EMBEDDING_BACKEND` | `auto` | Ollama bge-m3 或本地降级 |
+| `RERANKER_MODEL_PATH` | 空 | 本地 cross-encoder 快照目录；留空不重排 |
+
+实现入口：[`src/backends.py`](src/backends.py) · [`src/kb_chunking.py`](src/kb_chunking.py) · [`src/langchain_rag/`](src/langchain_rag/) · [`src/pdf_ingest.py`](src/pdf_ingest.py) · [`src/retrieval.py`](src/retrieval.py)。
+
+## 评测快照
+
+以下均为合成数据/离线或受控运行，不代表生产流量或线上准确率。完整报告在 [`docs/eval/`](docs/eval/)。
+
+| 评测 | 结果 | 说明 |
+| --- | --- | --- |
+| 连续 25 条 live 答案级评测 | 25/25 通过；judge 25/25 解析，均值 9.84；523,976 Token | [报告](docs/eval/live-quality-live-full-20261208.md) |
+| PDF 检索（12 题） | semantic MRR 0.9167 / nDCG 0.9385；recursive MRR 1.00 / nDCG 1.00 | [semantic](docs/eval/pdf-rag-semantic-20261208.md) · [recursive](docs/eval/pdf-rag-recursive-20261208.md) |
+| 隔离语料检索（6 查询） | semantic MRR 0.7333 / nDCG 0.6168；recursive MRR 0.8333 / nDCG 0.6667 | [semantic](docs/eval/retrieval-semantic-20261208.md) · [recursive](docs/eval/retrieval-recursive-20261208.md) |
+| Prompt A/B（10 条） | 两版均 10/10；v2 judge 9.90 vs 9.50，Token +3.4% | [报告](docs/eval/prompt-ab-ab-full-20261207.md) |
+| 多 Agent 复杂消融 | 17/24 后因 200 万 Token 预算停止；legacy 4/9、seven 2/8 | 样本不完整，不作优劣结论；[报告](docs/eval/multi-agent-ablation-20261208.md) |
 
 ## 架构与任务流程
 
@@ -40,7 +121,7 @@ flowchart LR
     Queue --> Worker["Worker"]
     Worker --> Route["来源解析与执行路由"]
     Route --> Direct["语义查询与报告快速路径"]
-    Route --> Agents["Deep Agents 与可选 DAG 工作流"]
+    Route --> Agents["Deep Agents 与可选 LangGraph 工作流"]
     Agents --> Tools["知识检索 / 只读 SQL / Docker 沙箱"]
     Direct --> Evidence["已验证分析与版本化报告"]
     Tools --> Evidence
@@ -138,7 +219,6 @@ powershell -ExecutionPolicy Bypass -File scripts/stop.ps1
 macOS / Linux 可使用 `.venv/bin/python` 分别执行上述两个 Python 入口；PowerShell 进程管理脚本主要面向 Windows。完整平台组合尚未全部验证。
 
 前端热更新开发：运行 `powershell -ExecutionPolicy Bypass -File scripts/dev.ps1`，打开 <http://127.0.0.1:5173/>，Vite 将 `/api` 代理到 FastAPI。生产模式不启动 Node 服务。
-
 
 ## 使用
 

@@ -171,6 +171,15 @@ class DataService:
                     cache_book.close()
             else:
                 warnings.append('Legacy XLS formulas are read from cached values; recalculation and cache freshness cannot be verified')
+        elif suffix == '.pdf':
+            from src.pdf_ingest import PdfIngestError, extract_pdf
+            try:
+                blocks, pdf_warnings = extract_pdf(path)
+            except PdfIngestError as exc:
+                raise StoreError(str(exc), 422, exc.code) from exc
+            warnings.extend(pdf_warnings)
+            text = '\n\n'.join(block.text for block in blocks)
+            tables = {}
         elif suffix in {'.md', '.txt'}:
             # Treat documents as literal source text, never as Markdown/HTML to
             # render, executable instructions or synthetic tabular data.
@@ -443,6 +452,7 @@ class DataService:
         source_rows = len(frame)
         limitations = [w for p in self.profiles(file_id, task.session_id) for w in p.quality_warnings if 'formula' in w.lower()]
         metrics: dict = {'source_rows': source_rows}
+        group_definitions: dict = {}
         if operation == 'merge':
             if not right_file_id or not on or how not in {'inner', 'left', 'right', 'outer'}:
                 raise StoreError('merge requires right_file_id, nonempty on keys, and inner/left/right/outer how', 422)
@@ -480,6 +490,41 @@ class DataService:
                 frame = frame.groupby(group_by, dropna=False).agg(normalized)
                 frame.columns = ['_'.join(c) for c in frame.columns]
                 frame = frame.reset_index()
+                # Grouped aggregates are real verified values, not just table
+                # rows. Promote a bounded top slice to scalar metrics so chat
+                # answers can bind "which group is highest" without inventing
+                # a metric key that does not exist.
+                value_columns = [column for column in frame.columns if column not in group_by]
+                aggregation_columns = {f'{column}_{func}': (column, func)
+                                       for column, funcs in normalized.items() for func in funcs}
+                promoted = frame.copy()
+                if value_columns and len(promoted) > 50:
+                    first = value_columns[0]
+                    if pd.api.types.is_numeric_dtype(promoted[first]):
+                        promoted = promoted.sort_values(first, ascending=False).head(50)
+                    else:
+                        promoted = promoted.head(50)
+                    limitations.append('Grouped metrics promoted from the first 50 result rows; the full result remains in the table artifact.')
+                used = set()
+                for _, row in promoted.iterrows():
+                    prefix = '_'.join(str(row[column]) for column in group_by)
+                    for column in value_columns:
+                        base = f'{prefix}_{column}'
+                        key = base
+                        suffix = 2
+                        while key in used or key in metrics:
+                            key = f'{base}__{suffix}'
+                            suffix += 1
+                        used.add(key)
+                        metrics[key] = clean_json(row[column])
+                        column_name, aggregation = aggregation_columns.get(
+                            column, (column.rsplit('_', 1)[0], column.rsplit('_', 1)[-1]))
+                        group_definitions[key] = dict(
+                            operation='group_aggregate', table=table, filters=filters or [],
+                            group_by=group_by or [], group_value=prefix, column=column_name,
+                            aggregation=aggregation, source_ids=source_ids,
+                            scope='full dataset; no sampling',
+                            missing='pandas: count/mean omit missing, group keys include missing')
             else:
                 values = {f'{col}_{func}': clean_json(getattr(frame[col], func)()) for col, funcs in normalized.items() for func in funcs}
                 metrics.update(values)
@@ -517,6 +562,7 @@ class DataService:
         metrics['result_rows'] = len(frame)
         definitions = {key: dict(operation=operation, table=table, filters=filters or [], group_by=group_by or [],
             aggregations=aggregations or {}, source_ids=source_ids, scope='full dataset; no sampling', missing='pandas: count/mean omit missing, group keys include missing') for key in metrics}
+        definitions.update(group_definitions)
         result = AnalysisResult(task_id=task.task_id, session_id=task.session_id,
             input_versions={fid: self.store.get_file(fid, task.session_id)['hash'] for fid in source_ids},
             metrics=metrics, metric_definitions=definitions, table_ids=[artifact.artifact_id], chart_ids=charts,

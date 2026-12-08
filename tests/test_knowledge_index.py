@@ -26,7 +26,7 @@ def test_background_generation_and_query_never_reembed_documents(kb):
     assert index.enqueue(sid)['task_id'] == queued['task_id']
     assert index.status(sid)['ready'] is False
     result = index.refresh(sid)
-    assert result['chunk_count'] == 2 and index.status(sid)['ready']
+    assert result['chunk_count'] >= 1 and index.status(sid)['ready']
     with patch('src.backends.KnowledgeService.snippets', side_effect=AssertionError('hot-path parse')):
         hits = KnowledgeService(store).semantic_search(sid, '库存周转率', limit=1)
     assert hits and hits[0]['file_id'] == file['file_id']

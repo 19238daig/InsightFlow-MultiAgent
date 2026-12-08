@@ -131,6 +131,7 @@ def run(clients, rounds, timeout, require_mixed_overlap=False):
     with ThreadPoolExecutor(max_workers=clients) as executor:
         primes = [executor.submit(copy_context().run, prime, session) for session in sessions]
         inputs = [future.result() for future in primes]
+        batch_started = time.monotonic()
         jobs = [executor.submit(copy_context().run, enqueue, lane) for lane in zip(range(clients), sessions, inputs)]
         batches = [future.result() for future in jobs]
     rows = []
@@ -139,7 +140,8 @@ def run(clients, rounds, timeout, require_mixed_overlap=False):
         for kind, task_id in batch:
             task = wait_for(store, task_id, timeout)
             events = store.list_events(task_id)
-            summary = summarize_task(task, events, settings=settings)
+            from src.task_stream import stream_times
+            summary = summarize_task(task, events, settings=settings, stream_times=stream_times(store,task))
             messages = [m for m in store.get_session(session)['messages']
                         if m.get('task_id') == task_id and m['role'] == 'assistant']
             result = task.get('result') or {}
@@ -165,7 +167,8 @@ def run(clients, rounds, timeout, require_mixed_overlap=False):
                           else correct_scalar(task) and not artifacts))
             root = next((e for e in reversed(events) if e.get('name') == 'task.execute'), {})
             rows.append(dict(task_id=task_id, session_id=session, kind=kind, status=task['status'],
-                             start=start, finish=task.get('finished_at'), queue_seconds=summary['queue_seconds'],
+                             start=start, finish=task.get('finished_at'), submitted=task['created_at'], first_progress=summary['first_progress_seconds'],
+                             elapsed_seconds=summary['elapsed_seconds'], queue_seconds=summary['queue_seconds'],
                              execution_seconds=summary['execution_seconds'], model_calls=summary['model_calls'],
                              process_wait=root.get('process_lock_wait_seconds'), advisory_wait=root.get('advisory_lock_wait_seconds'),
                              lock_attempts=root.get('platform_lock_attempts'), active_at_claim=task.get('worker_active_count'),
@@ -178,7 +181,22 @@ def run(clients, rounds, timeout, require_mixed_overlap=False):
                   max(datetime.fromisoformat(a['start']), datetime.fromisoformat(b['start'])) <
                   min(datetime.fromisoformat(a['finish']), datetime.fromisoformat(b['finish']))
                   for a in quick for b in reports)
-    evidence = dict(run_id=run_id, environment='single_docker_host', mode=settings.worker_mode,
+    from statistics import median
+    from math import ceil
+    seconds=time.monotonic()-batch_started
+    performance={}
+    for kind in ('quick','report','cancel'):
+        samples=sorted(r['elapsed_seconds'] for r in rows if r['kind']==kind and r['elapsed_seconds'] is not None)
+        performance[kind]=dict(samples=len(samples),p50_seconds=median(samples) if samples else None,
+            p95_seconds=samples[ceil(.95*len(samples))-1] if samples else None)
+    events=sorted((datetime.fromisoformat(r[key]),step) for r in rows for key,step in
+        [('submitted',1),('start' if r['start'] else 'finish',-1)] if r[key])
+    pending=peak=0
+    for _,step in events:
+        pending+=step
+        peak=max(peak,pending)
+    evidence = dict(elapsed_batch_seconds=seconds, terminal_tasks_per_second=len(rows)/seconds,
+                    latency=performance, peak_queued=peak, failed_checks=sum(not r['passed'] for r in rows),run_id=run_id, environment='single_docker_host', mode=settings.worker_mode,
                     clients=clients, rounds=rounds, fixture_sha256=fixture_hash, mixed_execution_overlapped=overlap,
                     overlap_required=require_mixed_overlap,
                     all_passed=all(row['passed'] for row in rows) and (overlap or not require_mixed_overlap), rows=rows)
@@ -192,7 +210,7 @@ def run(clients, rounds, timeout, require_mixed_overlap=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--clients', type=int, choices=range(2, 17), default=4)
+    parser.add_argument('--clients', type=int, choices=range(1, 17), default=4)
     parser.add_argument('--rounds', type=int, choices=range(1, 26), default=1)
     parser.add_argument('--timeout', type=int, default=240)
     parser.add_argument('--require-mixed-overlap', action='store_true',

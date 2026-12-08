@@ -1,0 +1,9 @@
+{
+  "parameters": {
+    "chunk_size": 800,
+    "overlap": 240,
+    "strategy": "recursive",
+    "min_topic_chars": 280,
+    "similarity_drop": 0.12
+  }
+}

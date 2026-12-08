@@ -134,7 +134,7 @@ function UploadBox({ sid, health }: { sid: string; health?: Health }) {
           aria-label="选择上传文件"
           type="file"
           multiple
-          accept=".csv,.xlsx,.xls,.html,.htm"
+          accept=".csv,.xlsx,.xls,.html,.htm,.pdf"
           disabled={progress !== null}
           onChange={(e) => {
             void upload([...(e.target.files ?? [])]);

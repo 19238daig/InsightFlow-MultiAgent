@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 from datetime import date, datetime, time as daytime
@@ -22,12 +23,62 @@ from src.performance import stage, traced_method
 from src.validation import catalog_once, validation_count, validation_scope
 
 REF_KEYS=('query_id','source_id','scope_fingerprint','metadata_artifact_id','result_artifact_id','sql_artifact_id')
+MAX_PROMOTED_SQL_ROWS = 20
+
+
+def promote_grouped_rows(rows, names, columns, row_count, request=''):
+    """Turn small grouped SQL results into bindable metrics.
+
+    The first non-numeric column is the group key; every numeric column becomes
+    `<group>_<column>`. Only complete in-memory rows are promoted, so a preview
+    can never stand in for an unread remainder.
+    """
+    if row_count != len(rows) or not rows:
+        return {}
+    numeric = {column['name'] for column in columns
+               if column.get('data_type', '').split('(')[0] in
+               {'integer', 'bigint', 'smallint', 'numeric', 'decimal', 'real',
+                'double precision', 'money'}}
+    group_keys = [name for name in names if name not in numeric]
+    # A year/month bucket is numeric but still a group key. Only treat the
+    # first numeric column as a key when there is no textual key at all, and
+    # only if another numeric column remains to promote.
+    if len(group_keys) > 1:
+        return {}
+    if group_keys:
+        group_key = group_keys[0]
+        values = [name for name in names if name in numeric]
+    elif len(names) >= 2:
+        group_key = names[0]
+        values = names[1:]
+    else:
+        return {}
+    values = [name for name in values if name not in {group_key}]
+    if not values:
+        return {}
+    requested = set(re.findall(r'[A-Za-z][A-Za-z0-9_]*', request or ''))
+    promoted, used = {}, set()
+    for row in rows:
+        prefix = str(row.get(group_key, ''))
+        for column in values:
+            base = f'{prefix}_{column}'
+            # If the question names an exact key, prefer it over the default
+            # `<group>_<column>` order so a report can bind what was asked.
+            preferred = f'{column}_{prefix}'
+            key = preferred if preferred in requested and preferred not in used else base
+            suffix = 2
+            while key in used:
+                key = f'{base}__{suffix}'
+                suffix += 1
+            used.add(key)
+            promoted[key] = row[column]
+    return promoted
 
 
 def check_semantic_mapping(description, plan):
     tables = {table['qualified_name']: table for table in description['tables']}
     available = {name + '.' + c['name'] for name, table in tables.items() for c in table['columns']}
-    keys = {'olist.orders': 'PRIMARY KEY (order_id)', 'olist.customers': 'PRIMARY KEY (customer_id)',
+    keys = {'support.closed_tickets':'PRIMARY KEY (ticket_id)', 'olist.orders': 'PRIMARY KEY (order_id)', 'olist.customers': 'PRIMARY KEY (customer_id)',
             'olist.order_items': 'PRIMARY KEY (order_id, order_item_id)',
             'olist.order_payments': 'PRIMARY KEY (order_id, payment_sequential)'}
     if not set(plan['columns']) <= available or any(
@@ -94,7 +145,7 @@ class DatabaseService:
         # Omission authorizes the source's visible tables; an explicitly empty
         # selection authorizes none. Clearing a table picker must never widen it.
         if source_id in selections:
-            chosen={name if '.' in name else 'olist.'+name for name in selections[source_id]}
+            chosen={name if '.' in name else ('support.' if source_id=='support' else 'olist.')+name for name in selections[source_id]}
             if not chosen.issubset(visible):
                 raise StoreError('选择的数据库表不存在或当前身份不可访问。',403,'database_table_not_allowed')
             visible &= chosen
@@ -104,14 +155,14 @@ class DatabaseService:
         # Reuse the exact query policy/snapshot path; no alternate SQL shortcut.
         if not isinstance(limit,int) or not 1<=limit<=200:
             raise StoreError('预览行数必须在1至200。',422,'invalid_preview_limit')
-        if table.startswith('olist.'):
-            table=table[6:]
+        schema='support' if source_id=='support' else 'olist'
+        table=table.removeprefix(schema+'.')
         identifier(table)
         from src.semantic_governance import SemanticGovernance
-        if source_id == 'olist' and SemanticGovernance(self.store).state().get('enforced'):
+        if source_id == 'support' or source_id == 'olist' and SemanticGovernance(self.store,source_id).state().get('enforced'):
             raise StoreError('认证模式保持可查看字段目录，原始行预览需使用授权的探索数据源。',403,'semantic_preview_disabled')
         return self.query_batch(task, source_id, [
-            {'sql': f'SELECT * FROM olist."{table}" LIMIT {limit}', 'purpose': 'preview'}],
+            {'sql': f'SELECT * FROM {schema}."{table}" LIMIT {limit}', 'purpose': 'preview'}],
             cancel_check, _preview=True)[0]
 
     def query(self,task,source_id,sql,params=None,cancel_check=None,*,purpose='analysis'):
@@ -121,7 +172,7 @@ class DatabaseService:
         from src.semantic_catalog import require_source
         from src.semantic_governance import SemanticGovernance
         require_source(source_id)
-        governance = SemanticGovernance(self.store)
+        governance = SemanticGovernance(self.store, 'support' if source_id == 'support' else 'olist')
         bundle = governance.task_bundle(task, check_actor=True)
         compiled = governance.compile(query, bundle)
         plan = {key: value for key, value in compiled.items() if key not in {'sql', 'params'}}
@@ -141,7 +192,7 @@ class DatabaseService:
             from src.source_selection import verify_bound
             verify_bound(self.store, task)
         from src.semantic_governance import SemanticGovernance
-        governance = SemanticGovernance(self.store)
+        governance = SemanticGovernance(self.store, 'support' if source_id == 'support' else 'olist')
         if not _preview:
             governance.require_compiled(task, source_id, _compiled_semantic)
         if not isinstance(queries,list) or not 1<=len(queries)<=20:
@@ -169,7 +220,7 @@ class DatabaseService:
                         check_semantic_mapping(description, _compiled_semantic)
                         start = _compiled_semantic['query']['start_date']
                         end = _compiled_semantic['query']['end_date']
-                        if start or end:
+                        if source_id == 'olist' and (start or end):
                             comparison = _compiled_semantic.get('comparison')
                             if comparison:
                                 connection.execute("SELECT pg_catalog.set_config('TimeZone',%s,true)",
@@ -221,7 +272,7 @@ class DatabaseService:
                                     return
                         watcher=threading.Thread(target=watch,daemon=True)
                         watcher.start()
-                        preview=[];row_count=0
+                        preview=[];row_count=0;grouped_metrics={}
                         try:
                             # Native $1 parameters remain intact for AST validation.
                             # https://www.psycopg.org/psycopg3/docs/advanced/cursors.html#raw-query-cursors
@@ -249,6 +300,11 @@ class DatabaseService:
                                         stream.flush()
                                         if result_path.stat().st_size>self.settings.db_max_result_bytes:
                                             raise StoreError('完整查询结果超过配置字节限制，未返回截断结果。',413,'database_result_too_large')
+                                # Grouped aggregates are real verified values, not just
+                                # table rows. Promote a bounded top slice to metrics so a
+                                # report can bind the requested keys.
+                                if 1 < row_count <= MAX_PROMOTED_SQL_ROWS and len(names) >= 2:
+                                    grouped_metrics = promote_grouped_rows(preview, names, columns, row_count, task.request)
                                 check()
                                 if result_path.stat().st_size>self.settings.db_max_result_bytes:
                                     raise StoreError('完整查询结果超过配置字节限制，未返回截断结果。',413,'database_result_too_large')
@@ -259,7 +315,7 @@ class DatabaseService:
                             database_user=description['user'],session_id=task.session_id,task_id=task.task_id,
                             snapshot_id=snapshot,queried_at=utcnow(),duration_seconds=round(time.perf_counter()-started,3),
                             sql=sql,params=serial(params),tables=policy['tables'],columns=columns,row_count=row_count,
-                            preview=preview,scalar_metrics=preview[0] if row_count==1 else {},
+                            preview=preview,scalar_metrics=(preview[0] if row_count==1 else grouped_metrics),
                             purpose='preview' if _preview else 'analysis',complete=True,directory=directory))
                         if _compiled_semantic:
                             pending[-1]['semantic_plan'] = _compiled_semantic

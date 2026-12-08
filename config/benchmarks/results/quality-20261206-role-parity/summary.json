@@ -1,0 +1,134 @@
+{
+  "version": "quality-report-v1",
+  "scope": "synthetic_quality_evaluation",
+  "run_id": "20261206-role-parity",
+  "started_at": "2026-12-06T08:17:26.908707Z",
+  "implementation_fingerprint": "c30dea157e76ff89498e1989a1f5aba90f0625f98aae11eb0d8936e406152535",
+  "dataset_fingerprint": "3531df0b29a12177a9bb94ac0f719737c31a659ae280592047e5d1939e1f14ef",
+  "stages": {
+    "scoring": "not_run",
+    "agent": "passed",
+    "reliability": "not_run",
+    "rag": "not_run",
+    "publication": "passed"
+  },
+  "metrics": [
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_success",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 24,
+      "denominator": 24
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_coverage",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 24,
+      "denominator": 24
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_multi_turn",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 6,
+      "denominator": 6
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_clarification",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 2,
+      "denominator": 2
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_usage_coverage",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 12
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_p50",
+      "value": 1.455,
+      "unit": "seconds",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "agent_p95",
+      "value": 3.515,
+      "unit": "seconds",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "tokens_per_success",
+      "value": 0.0,
+      "unit": "tokens",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "dollars_per_success",
+      "value": null,
+      "unit": "usd",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "legacy_success",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 12
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "legacy_p95",
+      "value": 3.515,
+      "unit": "seconds",
+      "numerator": null,
+      "denominator": null
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "seven_success",
+      "value": 1.0,
+      "unit": "ratio",
+      "numerator": 12,
+      "denominator": 12
+    },
+    {
+      "group": "agent",
+      "mode": "offline_worker_stub",
+      "key": "seven_p95",
+      "value": 3.672,
+      "unit": "seconds",
+      "numerator": null,
+      "denominator": null
+    }
+  ]
+}

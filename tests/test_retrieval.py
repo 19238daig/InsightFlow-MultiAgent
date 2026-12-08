@@ -1,5 +1,5 @@
 """Unit tests for BM25 / RRF fusion and long-paragraph chunking."""
-from src.backends import _split_long_paragraph
+from src.kb_chunking import chunk_ranges
 from src.retrieval import bm25_scores, reciprocal_rank_fusion, tokenize
 
 
@@ -28,13 +28,44 @@ def test_rrf_fuses_disjoint_and_overlapping_rankings():
 
 def test_split_long_paragraph_keeps_tail_and_overlaps():
     paragraph = '甲' * 1500 + '终点标识' + '乙' * 300
-    parts = _split_long_paragraph(paragraph)
-    assert len(parts) == 2
-    assert any('终点标识' in part for part in parts), 'tail content must survive'
-    assert '终点标识' in ''.join(parts)
-    # overlap: first window's tail reappears at the start of the second.
-    assert parts[0][-50:] in parts[1]
+    ranges = chunk_ranges(paragraph)
+    assert ranges == [(0, 800), (560, 1360), (1120, len(paragraph))]
+    assert '终点标识' in paragraph[ranges[-1][0]:ranges[-1][1]]
 
 
 def test_split_short_paragraph_is_identity():
-    assert _split_long_paragraph('短段落') == ['短段落']
+    assert chunk_ranges('短段落') == [(0, 3)]
+
+
+def test_structural_splits_prefer_a_complete_sentence():
+    first = '甲' * 369 + '。'
+    condition = '乙' * 179 + '。'
+    last = '丙' * 450 + '。'
+    assert chunk_ranges(first + condition + last) == [(0, 550), (370, 1001)]
+
+
+def test_semantic_splits_use_sentence_similarity_and_fall_back(monkeypatch):
+    import io
+    import json
+
+    first = '甲' * 179 + '。'
+    second = '乙' * 179 + '。'
+    third = '丙' * 179 + '。'
+    fourth = '丁' * 179 + '。'
+    calls = []
+
+    def embed(req, timeout):
+        calls.append(json.loads(req.data)['input'])
+        return io.BytesIO(b'{"embeddings":[[1,0],[1,0],[0,1],[0,1]]}')
+
+    monkeypatch.setattr('src.kb_chunking.request.urlopen', embed)
+    text = first + second + third + fourth
+    assert chunk_ranges(text, 'http://example.test', 'test-model') == [(0, 360), (360, 720)]
+    assert chunk_ranges(text, 'http://example.test', 'test-model') == [(0, 360), (360, 720)]
+    assert calls == [[first, second, third, fourth]]
+
+    def offline(req, timeout):
+        raise TimeoutError()
+
+    monkeypatch.setattr('src.kb_chunking.request.urlopen', offline)
+    assert chunk_ranges(text, 'http://example.test', 'unavailable-model') == [(0, 720)]

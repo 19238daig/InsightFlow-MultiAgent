@@ -23,6 +23,15 @@ class FakeChat:
         return FakeChat(self.model_name, self.fail)
 
 
+def test_report_model_temperature_is_omitted_for_kimi_k3(tmp_path):
+    from src.llm import _chat_openai
+
+    settings = Settings(_env_file=None, workspace=tmp_path, api_key='offline', report_temperature=0.1)
+    for model, expected in [('kimi-k3', None), ('other-report-model', 0.1)]:
+        chat = _chat_openai(settings, 'report_designer', model=model)
+        assert chat._default_params.get('temperature') == expected
+
+
 def test_fallback_switches_on_transient_error():
     model = FallbackModel([FakeChat('primary', fail=True), FakeChat('backup')])
     assert model.invoke('hi') == 'ok-backup'

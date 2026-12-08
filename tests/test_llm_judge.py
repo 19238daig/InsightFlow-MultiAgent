@@ -56,3 +56,25 @@ def test_render_judge_summary():
     ]
     summary = render_judge_summary(verdicts)
     assert '7.0/10' in summary and '疑似编造 1 例' in summary and '2/3' in summary
+
+
+def test_judge_parses_fenced_json_with_explanation():
+    model = FakeModel('以下是评分：\n```json\n{"faithfulness": 9, "fabrication": false, "issues": []}\n```\n完成。')
+    verdict = judge_answer(model, 'q', 'a')
+    assert verdict['parse_ok'] and verdict['faithfulness'] == 9
+
+
+def test_judge_retries_once_when_first_output_is_not_json():
+    class SequenceModel:
+        def __init__(self):
+            self.prompts = []
+            self.outputs = ['不是 JSON', '{"faithfulness": 7, "fabrication": false, "issues": []}']
+
+        def invoke(self, prompt):
+            self.prompts.append(prompt)
+            return AIMessage(content=self.outputs.pop(0))
+
+    model = SequenceModel()
+    verdict = judge_answer(model, 'q', 'a')
+    assert verdict['parse_ok'] and verdict['faithfulness'] == 7
+    assert len(model.prompts) == 2 and '只输出一个 JSON 对象' in model.prompts[1]

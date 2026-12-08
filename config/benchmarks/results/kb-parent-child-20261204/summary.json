@@ -1,0 +1,561 @@
+{
+  "results": {
+    "current-800-240": {
+      "dev": {
+        "scoped": {
+          "cases": 70,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.46875,
+            "evidence_ndcg": 0.49425870880606937
+          },
+          "context": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.46875,
+            "evidence_ndcg": 0.49425870880606937
+          },
+          "context_chars_median": 2784.0,
+          "duplicate_chars_fraction": 0.0011473811026332396,
+          "ranking_p95_ms": 1.1990999992121942,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 65,
+          "retrieval": {
+            "recall": 0.6488095238095238,
+            "complete": 0.5178571428571429,
+            "mrr": 0.3964285714285714,
+            "evidence_ndcg": 0.3222881420152993
+          },
+          "context": {
+            "recall": 0.6488095238095238,
+            "complete": 0.5178571428571429,
+            "mrr": 0.3964285714285714,
+            "evidence_ndcg": 0.3222881420152993
+          },
+          "context_chars_median": 1506,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 28.403299998899456,
+          "out_of_scope": 0
+        }
+      },
+      "heldout": {
+        "scoped": {
+          "cases": 50,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.4791666666666667,
+            "evidence_ndcg": 0.5052058047611102
+          },
+          "context": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.4791666666666667,
+            "evidence_ndcg": 0.5052058047611102
+          },
+          "context_chars_median": 2813.0,
+          "duplicate_chars_fraction": 0.0014873756246244925,
+          "ranking_p95_ms": 2.5792000014916994,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 47,
+          "retrieval": {
+            "recall": 0.5208333333333334,
+            "complete": 0.4,
+            "mrr": 0.35458333333333336,
+            "evidence_ndcg": 0.2597213358418556
+          },
+          "context": {
+            "recall": 0.5208333333333334,
+            "complete": 0.4,
+            "mrr": 0.35458333333333336,
+            "evidence_ndcg": 0.2597213358418556
+          },
+          "context_chars_median": 854,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 53.7986000017554,
+          "out_of_scope": 0
+        }
+      }
+    },
+    "section-1000-200": {
+      "dev": {
+        "scoped": {
+          "cases": 70,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7469065428470404
+          },
+          "context": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7469065428470404
+          },
+          "context_chars_median": 2836.0,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 1.790999998775078,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 65,
+          "retrieval": {
+            "recall": 0.9761904761904762,
+            "complete": 0.9642857142857143,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7267850781752966
+          },
+          "context": {
+            "recall": 0.9136904761904762,
+            "complete": 0.8571428571428571,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7035188497507127
+          },
+          "context_chars_median": 2926,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 40.17300000123214,
+          "out_of_scope": 0
+        }
+      },
+      "heldout": {
+        "scoped": {
+          "cases": 50,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8958333333333334,
+            "evidence_ndcg": 0.7522242829319569
+          },
+          "context": {
+            "recall": 0.9875,
+            "complete": 0.975,
+            "mrr": 0.8958333333333334,
+            "evidence_ndcg": 0.7468408259560395
+          },
+          "context_chars_median": 2848.0,
+          "duplicate_chars_fraction": 0.03840752099515607,
+          "ranking_p95_ms": 2.723800000239862,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 47,
+          "retrieval": {
+            "recall": 0.8625,
+            "complete": 0.775,
+            "mrr": 0.855,
+            "evidence_ndcg": 0.6605925673788733
+          },
+          "context": {
+            "recall": 0.7583333333333333,
+            "complete": 0.575,
+            "mrr": 0.855,
+            "evidence_ndcg": 0.6208597772778237
+          },
+          "context_chars_median": 2973,
+          "duplicate_chars_fraction": 0.005164437112218915,
+          "ranking_p95_ms": 53.41019999832497,
+          "out_of_scope": 0
+        }
+      }
+    },
+    "parent-child-250-50": {
+      "dev": {
+        "scoped": {
+          "cases": 70,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7469065428470404
+          },
+          "context": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7469065428470404
+          },
+          "context_chars_median": 2836.0,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 2.1962999999232125,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 65,
+          "retrieval": {
+            "recall": 0.8720238095238095,
+            "complete": 0.8035714285714286,
+            "mrr": 0.8860119047619047,
+            "evidence_ndcg": 0.6777956560900726
+          },
+          "context": {
+            "recall": 0.8363095238095238,
+            "complete": 0.7321428571428571,
+            "mrr": 0.8860119047619047,
+            "evidence_ndcg": 0.6638618225217646
+          },
+          "context_chars_median": 2933,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 47.2258999980113,
+          "out_of_scope": 0
+        }
+      },
+      "heldout": {
+        "scoped": {
+          "cases": 50,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.89375,
+            "evidence_ndcg": 0.7504911968837917
+          },
+          "context": {
+            "recall": 0.9875,
+            "complete": 0.975,
+            "mrr": 0.89375,
+            "evidence_ndcg": 0.7451077399078743
+          },
+          "context_chars_median": 2838.0,
+          "duplicate_chars_fraction": 0.035789867695541384,
+          "ranking_p95_ms": 2.228000001196051,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 47,
+          "retrieval": {
+            "recall": 0.7708333333333334,
+            "complete": 0.625,
+            "mrr": 0.8916666666666667,
+            "evidence_ndcg": 0.6341013990189506
+          },
+          "context": {
+            "recall": 0.6833333333333333,
+            "complete": 0.45,
+            "mrr": 0.8916666666666667,
+            "evidence_ndcg": 0.6014009891406726
+          },
+          "context_chars_median": 2985,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 42.034800000692485,
+          "out_of_scope": 0
+        }
+      }
+    },
+    "child-only-250-50": {
+      "dev": {
+        "scoped": {
+          "cases": 70,
+          "retrieval": {
+            "recall": 0.8928571428571429,
+            "complete": 0.8035714285714286,
+            "mrr": 0.45029761904761906,
+            "evidence_ndcg": 0.43858698462086243
+          },
+          "context": {
+            "recall": 0.8928571428571429,
+            "complete": 0.8035714285714286,
+            "mrr": 0.45029761904761906,
+            "evidence_ndcg": 0.43858698462086243
+          },
+          "context_chars_median": 1378.0,
+          "duplicate_chars_fraction": 0.04822114529145166,
+          "ranking_p95_ms": 2.1962999999232125,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 65,
+          "retrieval": {
+            "recall": 0.6845238095238095,
+            "complete": 0.5,
+            "mrr": 0.43839285714285714,
+            "evidence_ndcg": 0.3530201856855009
+          },
+          "context": {
+            "recall": 0.6845238095238095,
+            "complete": 0.5,
+            "mrr": 0.43839285714285714,
+            "evidence_ndcg": 0.3530201856855009
+          },
+          "context_chars_median": 1394,
+          "duplicate_chars_fraction": 0.033221892574060136,
+          "ranking_p95_ms": 47.2258999980113,
+          "out_of_scope": 0
+        }
+      },
+      "heldout": {
+        "scoped": {
+          "cases": 50,
+          "retrieval": {
+            "recall": 0.9125,
+            "complete": 0.825,
+            "mrr": 0.4558333333333333,
+            "evidence_ndcg": 0.4485027311269172
+          },
+          "context": {
+            "recall": 0.9125,
+            "complete": 0.825,
+            "mrr": 0.4558333333333333,
+            "evidence_ndcg": 0.4485027311269172
+          },
+          "context_chars_median": 1394.0,
+          "duplicate_chars_fraction": 0.07301440655945954,
+          "ranking_p95_ms": 2.228000001196051,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 47,
+          "retrieval": {
+            "recall": 0.48333333333333334,
+            "complete": 0.25,
+            "mrr": 0.3833333333333333,
+            "evidence_ndcg": 0.2550786565296028
+          },
+          "context": {
+            "recall": 0.48333333333333334,
+            "complete": 0.25,
+            "mrr": 0.3833333333333333,
+            "evidence_ndcg": 0.2550786565296028
+          },
+          "context_chars_median": 1364,
+          "duplicate_chars_fraction": 0.02131581801000728,
+          "ranking_p95_ms": 42.034800000692485,
+          "out_of_scope": 0
+        }
+      }
+    },
+    "parent-child-350-70": {
+      "dev": {
+        "scoped": {
+          "cases": 70,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7455595524569754
+          },
+          "context": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.8988095238095238,
+            "evidence_ndcg": 0.7455595524569754
+          },
+          "context_chars_median": 2836.0,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 3.8624999979219865,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 65,
+          "retrieval": {
+            "recall": 0.8958333333333334,
+            "complete": 0.8392857142857143,
+            "mrr": 0.8883928571428571,
+            "evidence_ndcg": 0.6873683899466105
+          },
+          "context": {
+            "recall": 0.7946428571428571,
+            "complete": 0.6607142857142857,
+            "mrr": 0.8883928571428571,
+            "evidence_ndcg": 0.6494082638027723
+          },
+          "context_chars_median": 2934,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 56.37840000053984,
+          "out_of_scope": 0
+        }
+      },
+      "heldout": {
+        "scoped": {
+          "cases": 50,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.89375,
+            "evidence_ndcg": 0.7504911968837917
+          },
+          "context": {
+            "recall": 0.9875,
+            "complete": 0.975,
+            "mrr": 0.89375,
+            "evidence_ndcg": 0.7451077399078743
+          },
+          "context_chars_median": 2848.0,
+          "duplicate_chars_fraction": 0.03842404083271205,
+          "ranking_p95_ms": 1.7292999982601032,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 47,
+          "retrieval": {
+            "recall": 0.7208333333333333,
+            "complete": 0.525,
+            "mrr": 0.88375,
+            "evidence_ndcg": 0.6087719457511422
+          },
+          "context": {
+            "recall": 0.6708333333333333,
+            "complete": 0.425,
+            "mrr": 0.88375,
+            "evidence_ndcg": 0.5898123756409966
+          },
+          "context_chars_median": 2975,
+          "duplicate_chars_fraction": 0.0,
+          "ranking_p95_ms": 35.727099999348866,
+          "out_of_scope": 0
+        }
+      }
+    },
+    "child-only-350-70": {
+      "dev": {
+        "scoped": {
+          "cases": 70,
+          "retrieval": {
+            "recall": 0.9375,
+            "complete": 0.875,
+            "mrr": 0.4648809523809524,
+            "evidence_ndcg": 0.45363480812254847
+          },
+          "context": {
+            "recall": 0.9375,
+            "complete": 0.875,
+            "mrr": 0.4648809523809524,
+            "evidence_ndcg": 0.45363480812254847
+          },
+          "context_chars_median": 1842.0,
+          "duplicate_chars_fraction": 0.06403698376191319,
+          "ranking_p95_ms": 3.8624999979219865,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 65,
+          "retrieval": {
+            "recall": 0.6815476190476191,
+            "complete": 0.5178571428571429,
+            "mrr": 0.4086309523809524,
+            "evidence_ndcg": 0.33774837067659425
+          },
+          "context": {
+            "recall": 0.6815476190476191,
+            "complete": 0.5178571428571429,
+            "mrr": 0.4086309523809524,
+            "evidence_ndcg": 0.33774837067659425
+          },
+          "context_chars_median": 2031,
+          "duplicate_chars_fraction": 0.03029673247892853,
+          "ranking_p95_ms": 56.37840000053984,
+          "out_of_scope": 0
+        }
+      },
+      "heldout": {
+        "scoped": {
+          "cases": 50,
+          "retrieval": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.5395833333333333,
+            "evidence_ndcg": 0.5260815605556548
+          },
+          "context": {
+            "recall": 1.0,
+            "complete": 1,
+            "mrr": 0.5395833333333333,
+            "evidence_ndcg": 0.5260815605556548
+          },
+          "context_chars_median": 1984.0,
+          "duplicate_chars_fraction": 0.07014212139664977,
+          "ranking_p95_ms": 1.7292999982601032,
+          "out_of_scope": 0
+        },
+        "hybrid": {
+          "cases": 47,
+          "retrieval": {
+            "recall": 0.37083333333333335,
+            "complete": 0.175,
+            "mrr": 0.41125,
+            "evidence_ndcg": 0.24065066452080439
+          },
+          "context": {
+            "recall": 0.37083333333333335,
+            "complete": 0.175,
+            "mrr": 0.41125,
+            "evidence_ndcg": 0.24065066452080439
+          },
+          "context_chars_median": 2067,
+          "duplicate_chars_fraction": 0.00724255855520772,
+          "ranking_p95_ms": 35.727099999348866,
+          "out_of_scope": 0
+        }
+      }
+    }
+  },
+  "index": {
+    "parent-child-250-50": {
+      "parents": 56,
+      "children": 196,
+      "bytes": 5664768,
+      "build_seconds": 13.468425000002753
+    },
+    "parent-child-350-70": {
+      "parents": 56,
+      "children": 134,
+      "bytes": 5500928,
+      "build_seconds": 4.7688137000004645
+    }
+  },
+  "selected": "parent-child-250-50",
+  "answer_sample": [
+    "privacy-2-4",
+    "privacy-1-2",
+    "warranty-1-2",
+    "payment-2-3",
+    "refund-2-3",
+    "payment-1-5",
+    "delivery-2-5",
+    "payment-2-5"
+  ],
+  "answer_probe": {
+    "pairs": 8,
+    "baseline": {
+      "cases": 8,
+      "valid": 8,
+      "claims": 13,
+      "hallucination": 0.07692307692307693,
+      "faithful": 0.9230769230769231,
+      "unsupported": 0.07692307692307693,
+      "contradicted": 0.0,
+      "hallucinating_answers": 0.125,
+      "answer_accuracy": 0.875,
+      "citations_precision": 0.9230769230769231,
+      "citations_coverage": 0.9230769230769231,
+      "wrong_version": 0,
+      "unauthorized": 0,
+      "erroneous_refusal": 0.0,
+      "force_answer": 0.3333333333333333,
+      "proper_refusal": 0.6666666666666666
+    },
+    "candidate": {
+      "cases": 8,
+      "valid": 8,
+      "claims": 12,
+      "hallucination": 0.0,
+      "faithful": 1.0,
+      "unsupported": 0.0,
+      "contradicted": 0.0,
+      "hallucinating_answers": 0.0,
+      "answer_accuracy": 1.0,
+      "citations_precision": 1.0,
+      "citations_coverage": 1.0,
+      "wrong_version": 0,
+      "unauthorized": 0,
+      "erroneous_refusal": 0.0,
+      "force_answer": 0.0,
+      "proper_refusal": 1.0
+    },
+    "added_provider_tokens": 14452
+  }
+}

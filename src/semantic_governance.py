@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from src.platform_db import actor_context, workspace_context
 from src.schemas import utcnow
-from src.semantic_catalog import builtin_bundle, digest
+from src.semantic_catalog import builtin_bundle, digest, require_source, task_domain
 from src.storage import StoreError, identifier
 
 
@@ -16,28 +16,41 @@ def workspace_id():
 
 
 class SemanticGovernance:
-    def __init__(self, store):
+    def __init__(self, store, domain='olist'):
+        require_source(domain)
+        self.domain = domain
         self.store = store
         self.path = f'state/indexes/semantic/{identifier(workspace_id())}.json'
+
+        if domain != 'olist':
+            self.path = f'state/indexes/semantic/domains/{domain}/{identifier(workspace_id())}.json'
+
+    @classmethod
+    def for_task(cls, store, task):
+        return cls(store, task_domain(task))
 
     def state(self):
         return self.store.read_json(self.path, {'active': None, 'roles': {}, 'releases': {}, 'audit': []})
 
     def require_visible(self):
         scope = workspace_context.get()
-        if self.store.platform and (not scope or 'olist' not in scope.get('sources', [])):
-            raise StoreError('当前工作空间未获准查看 Olist 业务口径。', 403, 'source_not_granted')
+        if self.domain == 'support' and not self.store.settings.support_domain_enabled:
+            raise StoreError('售后语义域尚未启用。', 403, 'source_not_granted')
+        if self.store.platform and (not scope or self.domain not in scope.get('sources', [])):
+            raise StoreError('当前工作空间未获准查看 该业务口径。', 403, 'source_not_granted')
 
     def active(self):
         state = self.state()
-        return self._release(state, state['active']) if state['active'] else builtin_bundle()
+        return self._release(state, state['active']) if state['active'] else builtin_bundle(self.domain)
 
     def comparison_issue(self, bundle, state):
+        if self.domain != 'olist':
+            return '当前业务域未登记同比。'
         from src.semantic_comparison import enabled, supports
         if not enabled(self.store.settings):
             return '当前工作区尚未启用客户州商品成交额同比。'
         if self.store.platform is None and not self.store.settings.platform_enabled and not state.get('enforced'):
-            if self.store.settings.semantic_yoy_local_demo and bundle == builtin_bundle():
+            if self.store.settings.semantic_yoy_local_demo and bundle == builtin_bundle(self.domain):
                 return None
             return '本地演示可显式启用 SEMANTIC_YOY_LOCAL_DEMO 使用内置同比口径。'
         rid = state.get('active')
@@ -82,12 +95,12 @@ class SemanticGovernance:
         pinned = task.constraints.get('semantic_release')
         state = self.state()
         if not pinned:
-            if state.get('enforced') and 'olist' in task.database_source_ids:
+            if state.get('enforced') and self.domain in task.database_source_ids:
                 raise StoreError('此任务早于口径启用，请重新提交以固定版本。', 409, 'semantic_release_required')
-            return builtin_bundle()
-        if pinned['workspace_id'] != workspace_id():
+            return builtin_bundle(self.domain)
+        if pinned.get('domain','olist') != self.domain or pinned['workspace_id'] != workspace_id():
             raise StoreError('口径计划不属于本工作空间。', 403, 'semantic_workspace_mismatch')
-        bundle = builtin_bundle() if pinned['id'] == builtin_bundle()['id'] else self._release(state, pinned['id'])
+        bundle = builtin_bundle(self.domain) if pinned['id'] == builtin_bundle(self.domain)['id'] else self._release(state, pinned['id'])
         if digest(bundle) != pinned['sha256']:
             raise StoreError('提交时的口径版本不可用。', 409, 'semantic_release_changed')
         if check_actor and pinned.get('actor_id'):
@@ -98,11 +111,13 @@ class SemanticGovernance:
         if not self.store.platform:
             return
         membership = next((w for w in self.store.platform.workspaces(user_id) if w['id'] == workspace_id()), None)
-        if not membership or 'olist' not in membership['sources'] or (writable and membership['role'] == 'viewer'):
-            raise StoreError('当前成员已无 Olist 查询授权。', 403, 'semantic_source_revoked')
+        if not membership or self.domain not in membership['sources'] or (writable and membership['role'] == 'viewer'):
+            raise StoreError('当前成员已无 该域查询授权。', 403, 'semantic_source_revoked')
 
     def pin(self, task, *, submitter_id=None):
-        if 'olist' not in task.database_source_ids:
+        if 'support' in task.database_source_ids and len(task.database_source_ids) != 1:
+            raise StoreError('售后工单域需要独立授权的查询。',422,'semantic_domain_mismatch')
+        if self.domain not in task.database_source_ids:
             return task
         state = self.state()
         rid = state['active']
@@ -122,14 +137,16 @@ class SemanticGovernance:
             self.check_membership(submitter_id, writable=True)
         basis = datetime.now(ZoneInfo(bundle['ontology']['timezone'])).date().isoformat()
         return task.model_copy(update={'constraints': {**task.constraints, 'semantic_release': dict(
-            id=rid, sha256=digest(bundle), workspace_id=workspace_id(), actor_id=who, reference_date=basis)}})
+            domain=self.domain, id=rid, sha256=digest(bundle), workspace_id=workspace_id(), actor_id=who, reference_date=basis)}})
 
     def require_compiled(self, task, source_id, semantic):
-        if source_id != 'olist':
+        if source_id != self.domain:
             return
         pinned = task.constraints.get('semantic_release')
         state = self.state()
         comparison = bool(semantic and semantic.get('comparison'))
+        if source_id == 'support' and (not semantic or semantic.get('source_id') != source_id):
+            raise StoreError('售后数据源仅支持已登记的指标查询。',403,'semantic_query_required')
         if comparison and self.store.platform and not (pinned or {}).get('actor_id'):
             raise StoreError('平台同比查询需固定经审核的工作区口径与提交身份。', 403, 'semantic_actor_required')
         bundle = self.task_bundle(task, check_actor=True) if pinned or comparison else None
@@ -162,12 +179,13 @@ class SemanticGovernance:
                 if state['roles'].get(uid) not in REVIEW_ROLES:
                     raise StoreError('仅口径审核角色可提交发布草稿。', 403, 'semantic_reviewer_required')
                 release_id = identifier(release_id or '')
-                if release_id == builtin_bundle()['id'] or release_id in state['releases']:
+                if release_id == builtin_bundle(self.domain)['id'] or release_id in state['releases']:
                     raise StoreError('该口径版本标识已使用。', 409, 'semantic_release_conflict')
                 from src.file_domains import packaged_contracts
                 from src.semantic_comparison import CONTRACT
-                bundle = {**builtin_bundle(), 'id': release_id, 'file_domains': packaged_contracts(),
-                          'comparisons': {'year_over_year': dict(CONTRACT)}}
+                bundle = {**builtin_bundle(self.domain), 'id': release_id}
+                if self.domain == 'olist':
+                    bundle.update(file_domains=packaged_contracts(), comparisons={'year_over_year': dict(CONTRACT)})
                 if document_references:
                     from src.semantic_graph import bind_documents
                     bundle['documents'] = bind_documents(self.store, bundle, session_id, document_references)
@@ -205,9 +223,10 @@ class SemanticGovernance:
                             not document_available(self.store, document) for document in bundle.get('documents', [])
                         ):
                             raise StoreError('口径依据已变化，请重新绑定文档并审核。', 409, 'semantic_document_changed')
-                        compiled = compile_query(SemanticQuery(metric_ids=list(bundle['metrics']),
+                        compiled = compile_query(SemanticQuery(source_id=self.domain, policy_as_of=bundle['policies'][0]['start'] if self.domain=='support' else None,
+                            metric_ids=list(bundle['metrics']),
                             dimensions=list(bundle['ontology']['dimensions'])), bundle)
-                        check_semantic_mapping(DatabaseService(self.store).catalog('olist'), compiled)
+                        check_semantic_mapping(DatabaseService(self.store).catalog(self.domain), compiled)
                         record['graph'] = definition_graph(bundle)
                         record.setdefault('published_at', utcnow())
                         state['active'] = release_id
@@ -232,7 +251,7 @@ class SemanticGovernance:
         state = self.state()
         actor = actor_context.get() or {}
         role = state['roles'].get(actor.get('id'))
-        active_bundle = state['releases'][state['active']]['bundle'] if state['active'] else builtin_bundle()
+        active_bundle = state['releases'][state['active']]['bundle'] if state['active'] else builtin_bundle(self.domain)
         issue = self.comparison_issue(active_bundle, state)
         return dict(active=state['active'], enforced=state.get('enforced', False), year_over_year_available=issue is None,
             year_over_year_status=issue,

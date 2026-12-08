@@ -1,0 +1,27 @@
+{
+  "id": "support-v1",
+  "policy_version": "after-sales-v1",
+  "ontology": {
+    "id": "support-ontology-v1", "source_id": "support", "timezone": "Asia/Shanghai", "calendar": "gregorian",
+    "time_role": "closed_on", "base_entity": "Ticket",
+    "entities": {
+      "Ticket": {"name": "已关闭工单", "table": "support.closed_tickets"},
+      "Queue": {"name": "处理队列", "table": "support.closed_tickets"},
+      "PolicyVersion": {"name": "生效制度版本", "table": "support.closed_tickets"}
+    },
+    "relationships": {
+      "ticket_queue": {"from": "Ticket", "to": "Queue", "from_key": "queue", "to_key": "queue", "cardinality": "many_to_one"},
+      "ticket_policy": {"from": "Ticket", "to": "PolicyVersion", "basis": "closed_on", "cardinality": "many_to_one"}
+    },
+    "dimensions": {
+      "queue": {"name": "处理队列", "column": "support.closed_tickets.queue"},
+      "closed_month": {"name": "关闭月份", "column": "support.closed_tickets.closed_on"}
+    }
+  },
+  "metrics": {
+    "closed_ticket_count": {"name": "已关闭工单数", "unit": "单", "operator": "count", "definition": "统计关闭区间内具有唯一编号的工单。"},
+    "late_ticket_count": {"name": "超时工单数", "unit": "单", "operator": "count_if", "condition": "late", "definition": "处理小时数严格超过所选制度阈值的工单数。"},
+    "ticket_sla_late_rate": {"name": "售后工单超时率", "unit": "%", "operator": "percent_if", "condition": "late", "definition": "超时工单数除以已关闭工单数乘以 100，空分母返回空值。", "aliases": ["SLA超时率","售后超时率"]},
+    "ticket_sla_met_rate": {"name": "售后工单达标率", "operator": "percent_if", "condition": "met", "unit": "%", "definition": "处理小时数小于等于制度阈值的工单占已关闭工单的百分比。"}
+  }
+}

@@ -28,7 +28,7 @@ class Services:
             description = service.catalog(source)
             catalogs[source] = description
             if source in tables:
-                chosen = list(dict.fromkeys(name if '.' in name else 'olist.' + name for name in tables[source]))
+                chosen = list(dict.fromkeys(name if '.' in name else ('support.' if source == 'support' else 'olist.') + name for name in tables[source]))
                 visible = {table['qualified_name'] for table in description['tables']}
                 if not set(chosen).issubset(visible):
                     raise StoreError('选择的数据库表不存在或当前账号无权读取。', 403, 'database_table_not_allowed')
@@ -39,7 +39,8 @@ class Services:
                _database_explicit: tuple[bool, bool] | None = None,
                _revision_plan: dict | None = None, _retry_selection: dict | None = None,
                _semantic_query: dict | None = None, _semantic_release: str | None = None,
-               _explain_analysis_ids: list[str] | None = None, channel: str = 'workbench') -> dict:
+               _explain_analysis_ids: list[str] | None = None, _force_workflow: bool = False,
+               channel: str = 'workbench') -> dict:
         key = key or request.idempotency_key
         if key and len(key) > 128:
             raise StoreError('Idempotency key exceeds 128 characters', 422)
@@ -227,6 +228,12 @@ class Services:
                     if ref['scope_fingerprint'] != description['scope_fingerprint'] or not set(metadata['tables']).issubset(allowed):
                         raise StoreError('引用的数据库结果超出当前表选择或权限范围。', 403, 'database_table_not_allowed')
             constraints = {'database_sources_explicit': source_explicit, 'database_tables_explicit': table_explicit}
+            if request.prompt_version:
+                constraints['prompt_version'] = request.prompt_version
+            if _force_workflow:
+                # Internal evaluation hook: skip deterministic fast paths so a
+                # complex case can exercise the DAG. Not exposed on the public API.
+                constraints['force_workflow'] = True
             if _semantic_query is not None:
                 from src.semantic_governance import SemanticGovernance
                 from src.semantic_query import SemanticQuery, compile_query
@@ -297,7 +304,7 @@ class Services:
                 if not name or name in {'.', '..'} or any(c in name for c in ('/', '\\', ':', '\x00')) or len(name) > 240:
                     raise StoreError('Invalid filename', 422, 'unsafe_filename')
                 if Path(name).suffix.lower() not in FILE_TYPES:
-                    raise StoreError('Only csv, xlsx, xls and static html files are supported', 422, 'invalid_file_type')
+                    raise StoreError('Only csv, xlsx, xls, static html and pdf files are supported', 422, 'invalid_file_type')
                 file_id = new_id()
                 directory = self.store.safe_path(Path('input') / session_id / file_id, 'input')
                 directory.mkdir(parents=True, exist_ok=True)
@@ -317,8 +324,10 @@ class Services:
                 with temp.open('rb') as stream:
                     signature = stream.read(8)
                 suffix = target.suffix
-                if (suffix == '.xlsx' and not signature.startswith(b'PK')) or (suffix == '.xls' and signature != bytes.fromhex('D0CF11E0A1B11AE1')):
-                    raise StoreError('Workbook contents do not match extension', 422, 'invalid_file_type')
+                if ((suffix == '.xlsx' and not signature.startswith(b'PK'))
+                        or (suffix == '.xls' and signature != bytes.fromhex('D0CF11E0A1B11AE1'))
+                        or (suffix == '.pdf' and not signature.startswith(b'%PDF-'))):
+                    raise StoreError('File contents do not match extension', 422, 'invalid_file_type')
             records = []
             with self.store.lock:
                 self.store.get_session(session_id)

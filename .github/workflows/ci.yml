@@ -22,11 +22,19 @@ jobs:
       - name: Enable disposable PostgreSQL clusters
         shell: bash
         run: |
-          pg_init=$(rg --files /usr/lib/postgresql | rg '/bin/initdb$' | sort -V | tail -n 1)
+          find_initdb() { find /usr/lib/postgresql -type f -name initdb 2>/dev/null | sort -V | tail -n 1; }
+          pg_init=$(find_initdb || true)
+          if [ -z "$pg_init" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql
+            pg_init=$(find_initdb)
+          fi
           test -n "$pg_init" || { echo 'PostgreSQL initdb tools are required for isolated database tests'; exit 1; }
           dirname "$pg_init" >> "$GITHUB_PATH"
       - run: python -m pip install -r requirements.lock
       - run: python -m pip check
+      - name: Verify evaluation scoring and evidence contracts
+        run: python -m pytest -q tests/test_quality_eval.py tests/test_kb_chunking_benchmark.py
       - run: python scripts/check_publication.py
       - run: python scripts/test_batches.py --output .runtime/ci-backend
       - name: Build and verify source delivery

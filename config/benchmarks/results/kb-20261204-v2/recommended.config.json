@@ -1,0 +1,21 @@
+{
+  "strategy_version": "sentence-semantic-v2",
+  "unit": "unicode_characters",
+  "parameters": {
+    "chunk_size": 1000,
+    "overlap": 200,
+    "strategy": "section",
+    "min_topic_chars": 280,
+    "similarity_drop": 0.12
+  },
+  "embedding_model": "bge-m3:latest",
+  "run_id": "kb-20261204-v2",
+  "input_types": [
+    "md",
+    "txt",
+    "html",
+    "htm"
+  ],
+  "fallback": "sentence_then_character_window",
+  "status": "experiment_only"
+}

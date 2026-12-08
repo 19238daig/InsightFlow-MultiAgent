@@ -22,7 +22,7 @@ from src.workflows.budget import WorkflowBudget
 from src.build_info import source_fingerprint
 
 
-def prepare(store, case, sid):
+def prepare(store, case, sid, *, bind_rule=False):
     from src.data import DataService
     files = []
     if 'values' in case:
@@ -38,7 +38,7 @@ def prepare(store, case, sid):
         path=store.root/'KB'/'rules.md'
         path.write_text(case['fact'],encoding='utf-8')
         rule = store.register_file(path,path.name,None,source='kb')
-        if case['category']=='policy_sql_report':
+        if case['category'] in {'policy_sql_report','complex_report'} or bind_rule and case['category']=='rag':
             files.append(rule['file_id'])
         from src.knowledge_index import KnowledgeIndex
         KnowledgeIndex(store).refresh(sid)
@@ -48,6 +48,7 @@ def prepare(store, case, sid):
 def score(store, task, result, case, expected):
     from bs4 import BeautifulSoup
     from src.business_evals import numbers, score_scalar
+    from src.quality_eval import policy_fact_present, report_period_facts_present
     from decimal import Decimal
     failures=[]
     answer = result.get('final_response') or ''
@@ -62,6 +63,37 @@ def score(store, task, result, case, expected):
     analyses=[store.get_analysis(aid,task.session_id) for aid in result.get('analysis_ids',[])]
     for analysis in analyses:
         metrics.update(analysis.metrics)
+    if case['category']=='complex_report':
+        from bs4 import BeautifulSoup
+        # Complex ablation scores the business outcome, not the planner's
+        # internal metric key names. Every expected oracle value must be
+        # registered, and the report conclusion must state the requested
+        # values rather than unrelated metrics.
+        registered = [value for analysis in analyses for value in analysis.metrics.values()
+                      if value is not None and not isinstance(value, (dict, list, bool))]
+        for key,value in (expected or {}).items():
+            if not any(matches_metric(actual, value, .005) for actual in registered):
+                failures.append(f'未登记独立 SQL 预期值：{key}={value}')
+        reports = result.get('report_ids') or []
+        if not reports:
+            return failures + ['未交付复杂报告']
+        html = BeautifulSoup(store.resolve_artifact(reports[0]).read_bytes(), 'html.parser')
+        heading = html.find('h1')
+        if not heading or heading.get_text(strip=True) != case.get('title'):
+            failures.append('报告标题不符')
+        text = html.get_text(' ', strip=True)
+        conclusion = html.select_one('.report-conclusion')
+        conclusion_text = conclusion.get_text(' ', strip=True) if conclusion else ''
+        for needle in case.get('report_contains', []):
+            if needle not in text:
+                failures.append('报告缺少：' + needle)
+        for needle in case.get('conclusion_contains', []):
+            if needle not in conclusion_text:
+                failures.append('报告结论缺少：' + needle)
+        for anchor in case.get('policy_anchors', []):
+            if anchor not in text:
+                failures.append('报告缺少制度标识：' + anchor)
+        return failures
     if case['category']=='policy_sql_report':
         for year,value in expected.items():
             if not matches_metric(metrics.get('freight_pct_'+str(year)), value,.005):
@@ -72,11 +104,8 @@ def score(store, task, result, case, expected):
         html=BeautifulSoup(store.resolve_artifact(reports[0]).read_bytes(),'html.parser')
         conclusion=html.select_one('.report-conclusion')
         visible=conclusion.get_text(' ',strip=True) if conclusion else ''
-        if not all(str(year) in visible for year in expected) or not all(
-                any(matches_metric(n,value,.005) for n in numbers(visible)) for value in expected.values()):
-            failures.append('可见结论缺少年份或正确占比')
-        if not any(s in visible for s in ('持平','相同','未变化','无变化','不变','一致')):
-            failures.append('跨年度判断未说明两年占比持平')
+        if not report_period_facts_present(visible,expected):
+            failures.append('报告结论未绑定正确的年份、占比单位或比较方向')
         if '2025-B' not in html.get_text() or '第3条' not in ''.join(html.get_text().split()):
             failures.append('缺少适用制度版本和条款')
         if not any(store.get_file(ref['file_id'],task.session_id)['name']=='rules.md'
@@ -89,7 +118,8 @@ def score(store, task, result, case, expected):
             failures.append('目标指标与独立 SQL 真值不符：' + key)
         if not any(sql_evidence_matches(store,a,case,expected) for a in analyses):
             failures.append('目标指标未绑定本次只读查询的单行结果：'+key)
-        failures.extend(score_scalar(dict(status='succeeded', final_response=answer), [expected]))
+        failures.extend(score_scalar(dict(status='succeeded', final_response=answer), [expected],
+                                     metric_key=key, metrics=metrics))
         if expected is not None and contract['unit'].startswith('BRL'):
             import re
             if not re.search(r'BRL|R\$|雷亚尔',answer,re.I) or re.search(r'美元|人民币|USD|CNY',answer,re.I):
@@ -104,7 +134,10 @@ def score(store, task, result, case, expected):
                 failures.append('指标不符：'+key)
             if case['category'] != 'report' and not any(abs(n-Decimal(str(value))) <= Decimal('.005') for n in numbers(answer)):
                 failures.append('最终回答缺少指标值：'+key)
-    if case.get('expect_text') and case['expect_text'] not in result.get('final_response',''):
+    policy = case.get('policy_contract')
+    if policy and not policy_fact_present(answer, policy):
+        failures.append('业务知识口径缺失、被否定或与预期冲突')
+    elif not policy and case.get('expect_text') and case['expect_text'] not in answer:
         failures.append('回答缺少业务知识口径')
     if case['category']=='report':
         reports=result.get('report_ids',[])
@@ -233,17 +266,44 @@ def run_case(store, case, global_budget, variant, oracle, timeout):
         telemetry=summarize_task(store.get_task(task.task_id),store.list_events(task.task_id),settings=store.settings))
 
 
+def comparison_jobs(cases, variants, repetitions, *, paired=False):
+    rng = random.Random(20261114)
+    if not paired:
+        jobs = [(r, case, variant) for r in range(repetitions) for case in cases for variant in variants]
+        rng.shuffle(jobs)
+        return jobs
+    pairs = [(r, case) for r in range(repetitions) for case in cases]
+    rng.shuffle(pairs)
+    return [(r, case, variant) for index, (r, case) in enumerate(pairs)
+            for variant in (variants if index % 2 == 0 else list(reversed(variants)))]
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live',action='store_true')
     parser.add_argument('--export-cases',type=Path)
-    parser.add_argument('--only',default='metric-positive-sum,sql-gmv-1,file-positive-dispersion,rag-0,report-0,clarify-0')
+    parser.add_argument('--only')
     parser.add_argument('--variants',default='legacy,five,seven')
     parser.add_argument('--repetitions',type=int,default=1)
+    parser.add_argument('--paired-order', action='store_true', help='Run each case across variants consecutively and alternate variant order.')
+    parser.add_argument('--product', action='store_true',
+                        help='Use Services.submit and the normal Worker dispatch. Defaults to the frozen portfolio pairs.')
+    parser.add_argument('--quality-gate', action='store_true',
+                        help='Require the complete, unchanged 12-case live comparison and the default-path release threshold.')
     parser.add_argument('--max-total-tokens',type=int,default=2000000)
     parser.add_argument('--initial-used-tokens',type=int,default=0)
     parser.add_argument('--timeout',type=int,default=300)
     args=parser.parse_args()
+    if args.quality_gate and (not args.product or not args.live or args.only or args.repetitions != 1):
+        parser.error('--quality-gate needs --product --live and the full frozen case set')
+    if args.product:
+        portfolio=json.loads((ROOT/'config/benchmarks/portfolio-v1.json').read_text(encoding='utf-8'))
+        if args.only is None:
+            args.only=','.join(portfolio['live_cases'])
+        args.variants='legacy,seven'
+        args.paired_order=True
+    elif args.only is None:
+        args.only='metric-positive-sum,sql-gmv-1,file-positive-dispersion,rag-0,report-0,clarify-0'
     cases=[*business_cases(),regional_workflow_case()]
     if args.export_cases:
         args.export_cases.write_text(json.dumps({'version':'business-v3','scope':'synthetic','cases':cases},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -251,11 +311,14 @@ def main():
         print(f'Validated {len(cases)} synthetic cases. No model calls.')
         return
     variants=args.variants.split(',')
-    if not set(variants)<={'legacy','five','seven'} or not 1<=args.repetitions<=3 or not 0<=args.initial_used_tokens<args.max_total_tokens:
+    if len(set(variants)) != len(variants) or not set(variants)<={'legacy','five','seven'} or not 1<=args.repetitions<=3 or not 0<=args.initial_used_tokens<args.max_total_tokens:
         parser.error('Invalid variants, repetitions or shared budget')
     selected=set(args.only.split(',')) if args.only else {c['id'] for c in cases}
     cases=[c for c in cases if c['id'] in selected]
+    if selected - {case['id'] for case in cases}:
+        parser.error('Unknown case IDs: ' + ', '.join(sorted(selected - {case['id'] for case in cases})))
     if not cases: parser.error('No matching cases')
+    jobs = comparison_jobs(cases, variants, args.repetitions, paired=args.paired_order)
     root=ROOT/'.runtime'/'full-evaluations'/new_id()
     root.mkdir(parents=True)
     source=get_settings()
@@ -268,7 +331,8 @@ def main():
     global_budget.on_change=persist_budget
     persist_budget(global_budget.snapshot())
     manifest=dict(run_id=root.name,started_at=utcnow(),implementation_fingerprint=source_fingerprint(),
-        scoring_version='business-v3-bound-evidence',
+        scoring_version='business-v5-policy-contract',
+        quality_gate=args.quality_gate,
         case_set_sha256=hashlib.sha256(json.dumps(cases,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
         models={p:getattr(source,p+'_model') for p in ['main','analyst','report']},
         specialist_models={p:getattr(source,p+'_model') for p in ['planner','retriever','sql_analyst','verifier']},
@@ -276,16 +340,21 @@ def main():
             main_temperature=source.main_temperature,analyst_temperature=source.analyst_temperature,
             report_temperature=source.report_temperature,analyst_enable_thinking=False,
             main_enable_thinking=source.main_enable_thinking,report_enable_thinking=source.report_enable_thinking),
-        scope='live_synthetic_business',case_ids=[c['id'] for c in cases],variants=variants,
+        scope='live_synthetic_business',routing_mode='product_worker' if args.product else 'forced_diagnostic',
+        case_ids=[c['id'] for c in cases],variants=variants,
+        execution_order='paired_alternating' if args.paired_order else 'seeded_shuffle',
+        planned_order=[dict(repetition=r, case_id=case['id'], variant=variant) for r, case, variant in jobs],
         total_token_cap=args.max_total_tokens,initial_used_tokens=args.initial_used_tokens,
+        execution_environment=dict(worker='single_process',concurrency=1,
+            workspace='fresh_per_variant', interpreter='shared_between_cases'),
+        fixtures={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in
+            ('src/acceptance_suite.py','src/eval_database.py','scripts/eval_full.py','scripts/product_comparison.py')},
         repetitions=args.repetitions,all_cases=len(business_cases())+1,prices='provider_overrides_or_unknown')
     (root/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
     from src.eval_database import synthetic_postgres
     database=synthetic_postgres(root/'postgres') if any(c.get('sql') for c in cases) else nullcontext(({'db_enabled':False},None))
     rows=[]
     with database as (db_config,oracle):
-        jobs=[(r,c,v) for r in range(args.repetitions) for c in cases for v in variants]
-        random.Random(20261114).shuffle(jobs)
         stop_reason = None
         for r,case,variant in jobs:
             if (root/'STOP').exists():
@@ -301,12 +370,25 @@ def main():
                 workflow_checkpoint_backend='sqlite',embedding_backend='local',kb_background_indexing=False,
                 model_streaming_enabled=False,main_max_output_tokens=4096,analyst_max_output_tokens=8192,
                 report_max_output_tokens=8192,analyst_enable_thinking=False,workflow_timeout_seconds=args.timeout)
+            values.update(worker_mode='single', llm_fallbacks='', otel_endpoint='', db_restricted_password='',
+                          sandbox_shared_volume='', workflow_fast_paths=True, auto_source_workspaces='',
+                          db_admin_password='', platform_db_password='')
             store=Store(Settings(**values,_env_file=None))
-            row=run_case(store,case,global_budget,variant,oracle,args.timeout)
+            from scripts.product_comparison import product_case, publish
+            try:
+                row=(product_case if args.product else run_case)(store,case,global_budget,variant,oracle,args.timeout)
+            except Exception as exc:
+                row=dict(case_id=case['id'], family=case['family'], category=case['category'], split=case['split'],
+                         variant=variant, passed=False, failures=['case_error: '+type(exc).__name__],
+                         latency_seconds=None, phases=[])
+                from src.secrets_text import redact_text
+                (workspace/'case-error.txt').write_text(redact_text(str(exc),store.settings),encoding='utf-8')
             row['repetition']=r
             rows.append(row)
             with (root/'results.jsonl').open('a',encoding='utf-8') as stream:
                 stream.write(json.dumps(row,ensure_ascii=False)+'\n')
+            if args.product:
+                publish(root, manifest, rows, 'in_progress')
             (root/'budget.json').write_text(json.dumps(global_budget.snapshot(),indent=2),encoding='utf-8')
             print(f'{variant}/{case["id"]}/{r}: {"PASS" if row["passed"] else "FAIL"}; total_tokens={global_budget.tokens}',flush=True)
     summary=dict(executed=len(rows),requested=len(jobs),passed=sum(x['passed'] for x in rows),
@@ -314,8 +396,16 @@ def main():
         source_unchanged=manifest['implementation_fingerprint']==source_fingerprint(),
         budget=global_budget.snapshot(),not_run=len(jobs)-len(rows),stop_reason=stop_reason)
     (root/'summary.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
+    if args.product:
+        from scripts.product_comparison import publish, quality_gate
+        comparison = publish(root, manifest, rows, stop_reason)
+        if args.quality_gate:
+            gate = quality_gate(comparison['cases'], source_unchanged=summary['source_unchanged'])
+            (root/'quality-gate.json').write_text(json.dumps(gate, indent=2), encoding='utf-8')
+            print(json.dumps(gate)); print('Evidence directory:',root)
+            return int(not gate['passed'])
     print(json.dumps(summary,indent=2)); print('Evidence directory:',root)
 
 
 if __name__=='__main__':
-    main()
+    sys.exit(main())

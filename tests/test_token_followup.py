@@ -22,7 +22,7 @@ def test_new_requirements_or_edits_cannot_use_formatting_shortcut(question):
     assert not standard_result_report(question)
 
 
-def test_report_existing_results_one_main_no_specialist_models(context):
+def test_report_existing_results_zero_model_calls_uses_fast_path(context):
     store, task, file = context
     initial = DataService(store).analyze(task,file['file_id'],'aggregate',aggregations={'amount':'mean'})
     old_csv_hash = file_hash(store.resolve_artifact(initial.table_ids[0]))
@@ -33,7 +33,7 @@ def test_report_existing_results_one_main_no_specialist_models(context):
     result=run_task(task,store,lambda k,m='',**d:store.add_event(task.task_id,k,m,**d),lambda:False,model_factory=factory)
     assert result['status']=='completed',result
     assert result['analysis_ids']==[initial.analysis_id] and len(result['report_ids'])==2
-    assert scripted['main']._index==1 and scripted['analyst']._index==0 and scripted['report_designer']._index==0
+    assert scripted['main']._index==0 and scripted['analyst']._index==0 and scripted['report_designer']._index==0
     assert file_hash(store.resolve_artifact(initial.table_ids[0]))==old_csv_hash
     html=next(store.resolve_artifact(aid).read_text(encoding='utf-8') for aid in result['report_ids'] if store.get_artifact(aid).name.endswith('.html'))
     assert '20' in html and '指标汇总</h2>' not in html and '结果明细</h2>' not in html

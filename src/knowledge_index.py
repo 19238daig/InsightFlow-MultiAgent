@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 from contextlib import nullcontext
 from filelock import FileLock
+from src.kb_chunking import load_chunking
 from src.schemas import TaskSpec, new_id, utcnow
 from src.storage import StoreError
 
 
 class KnowledgeIndex:
-    def __init__(self, store):
+    def __init__(self, store, *, chunking=None):
         self.store = store
+        self.chunking = chunking or load_chunking()
 
     def scope(self):
         from src.platform_db import workspace_context
@@ -27,7 +29,7 @@ class KnowledgeIndex:
         s = self.store.settings
         data = dict(files=self.files(session_id) if visible is None else visible,
                     backend=s.embedding_backend, model=s.ollama_embed_model,
-                    endpoint=s.ollama_url, chunker='paragraph-v1')
+                    endpoint=s.ollama_url, chunker=self.chunking.signature())
         return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     def status(self, session_id):
@@ -72,7 +74,7 @@ class KnowledgeIndex:
         with (nullcontext() if leased else FileLock(str(directory / 'build.lock'), timeout=120)):
             versions = self.files(session_id)
             signature = self.signature(session_id, versions)
-            chunks = KnowledgeService(self.store).snippets(session_id)
+            chunks = KnowledgeService(self.store, chunking=self.chunking).snippets(session_id)
             embedder = build_embedder(self.store.settings)
             generation = new_id()
             relative = f'state/kb-index/{self.scope()}/{generation}.sqlite'
@@ -90,7 +92,8 @@ class KnowledgeIndex:
             from src.storage import file_hash
             manifest = dict(generation=generation, signature=signature, path=relative, files=versions,
                 index_hash=file_hash(self.store.safe_path(relative)),
-                embedder=embedder[0], dimension=embedder[1], built_at=utcnow(), chunks=chunks)
+                            embedder=embedder[0], dimension=embedder[1], built_at=utcnow(), chunks=chunks,
+                            chunking_signature=self.chunking.signature())
             self.store.write_json(self.manifest_path(), manifest)
             return {key: value for key, value in manifest.items() if key not in {'chunks', 'path', 'files'}} | {'chunk_count': len(chunks)}
 
@@ -98,6 +101,11 @@ class KnowledgeIndex:
         from src.backends import KnowledgeService
         from src.vector_index import VectorIndex, build_embedder
         manifest = self.store.read_json(self.manifest_path(), {})
+        if manifest.get('generation') and manifest.get('chunking_signature') != self.chunking.signature():
+            self.enqueue(session_id)
+            service = KnowledgeService(self.store, chunking=self.chunking)
+            return [dict(c, generation=None, retrieval='pending_chunking_keyword')
+                    for c in service.snippets(session_id)], {}
         visible = self.files(session_id)
         generation = manifest.get('generation')
         chunks = [dict(c, generation=generation, retrieval='indexed') for c in manifest.get('chunks', [])
@@ -112,7 +120,7 @@ class KnowledgeIndex:
             if changed and limit_files:
                 checked = changed[:limit_files]
                 checked_count = len(checked)
-                delta = KnowledgeService(self.store, checked).snippets(session_id)
+                delta = KnowledgeService(self.store, checked, chunking=self.chunking).snippets(session_id)
                 chunks.extend(dict(c, generation=None, retrieval='pending_index_keyword') for c in delta)
         for chunk in chunks:
             chunk['active_generation'] = generation

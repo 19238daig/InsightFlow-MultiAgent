@@ -110,6 +110,18 @@ def test_aggregate_filter_merge_and_authorization(setup):
     grouped = data.analyze(task, left, 'aggregate', group_by=['group'], aggregations={'value':['sum','mean','count']})
     preview = data.read_result_table(grouped.table_ids[0], sid)['preview']
     assert preview[0] == {'group':'A','value_sum':6,'value_mean':3.0,'value_count':2}
+    assert grouped.metrics['A_value_sum'] == 6
+    assert grouped.metrics['B_value_sum'] == 10
+    from types import SimpleNamespace
+    from src.answers import automatic_refs
+    runtime = SimpleNamespace(
+        task=SimpleNamespace(request='按 group 汇总 value 合计，指出合计最高的组', database_source_ids=[]),
+        authorize_analysis=lambda aid: grouped)
+    refs = automatic_refs(runtime, [grouped.analysis_id])
+    assert {ref.metric_key for ref in refs} == {'A_value_sum', 'B_value_sum'}
+    from src.answer_requirements import unanswered_operations
+    runtime.report_required = lambda: False
+    assert unanswered_operations(runtime, refs) == set()
     filtered = data.analyze(task, left, 'aggregate', filters=[{'column':'value','op':'ge','value':4}], aggregations={'value':'mean'})
     assert filtered.metrics['value_mean'] == 7
     merged = data.analyze(task, left, 'merge', right_file_id=right, on=['id'], how='left')
@@ -157,3 +169,15 @@ def test_empty_csv_and_duplicate_headers(setup):
     # rejecting the whole file.
     profile = data.profile(duplicate(), sid)
     assert profile.columns == ['x', 'x_2']
+
+
+def test_metric_alias_resolves_reordered_group_key_only(tmp_path):
+    from types import SimpleNamespace
+    from src.answers import _metric_alias
+
+    analysis = SimpleNamespace(metrics={'2017_freight_pct': 10, '2018_freight_pct': 10, 'total': 3})
+    assert _metric_alias(analysis, 'freight_pct_2017') == '2017_freight_pct'
+    assert _metric_alias(analysis, 'freight_pct_2019') is None
+    assert _metric_alias(analysis, 'total') is None
+    ambiguous = SimpleNamespace(metrics={'a_b': 1, 'b_a': 2})
+    assert _metric_alias(ambiguous, 'a_b') is None

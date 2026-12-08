@@ -68,7 +68,11 @@ def definition_graph(bundle):
         path = ontology['measures'][mid]['relationship']
         if path:
             edge(key, 'entity:' + ontology['relationships'][path]['to'], 'join_dependency')
-        edge(key, 'entity:Order', 'base_grain')
+        edge(key, 'entity:'+ontology.get('base_entity','Order'), 'base_grain')
+        for policy in bundle.get('policies', []):
+            policy_id='policy:'+policy['version']
+            node(policy_id, policy['filename']+' · '+policy['clause'], 'policy', metric['tables'])
+            edge(key,policy_id,'definition_source')
     for ref in bundle.get('documents', []):
         key = 'document:' + ref['metric_id'] + ':' + ref['file_id'] + ':' + ref['location']
         metric = bundle['metrics'][ref['metric_id']]
@@ -78,19 +82,20 @@ def definition_graph(bundle):
     return dict(nodes=nodes, edges=edges)
 
 
-def browse_graph(store, focus=None, *, task=None, depth=1, release_id=None):
-    governance = SemanticGovernance(store)
+def browse_graph(store, focus=None, *, task=None, depth=1, release_id=None, domain='olist'):
+    governance = SemanticGovernance.for_task(store,task) if task is not None else SemanticGovernance(store,domain)
+    domain=governance.domain
     governance.require_visible()
     state = governance.state()
     if task is not None:
         db = DatabaseService(store)
-        db._selected(task, 'olist')
+        db._selected(task, domain)
         bundle = governance.task_bundle(task, check_actor=True)
     else:
         db = DatabaseService(store)
         bundle = governance._release(state, release_id, for_execution=False) if release_id else governance.active()
-    description = db.catalog('olist')
-    visible = db._tables(task, 'olist', description) if task is not None else {
+    description = db.catalog(domain)
+    visible = db._tables(task, domain, description) if task is not None else {
         table['qualified_name'] for table in description['tables']}
     graph = state['releases'].get(bundle['id'], {}).get('graph') or definition_graph(bundle)
     permitted = {key: value for key, value in graph['nodes'].items() if set(value['tables']) <= visible
@@ -135,8 +140,8 @@ def authorize_derived_artifact(store, record, artifact):
 
 
 def verify_reusable_plans(store, analysis):
-    state = SemanticGovernance(store).state()
     for plan in analysis_plans(analysis):
+        state = SemanticGovernance(store,plan.get('source_id','olist')).state()
         if state['releases'].get(plan['release_id'], {}).get('revoked_at'):
             raise StoreError('此证据使用了已撤回的口径，请按新口径重新计算。', 409, 'semantic_release_revoked')
 
@@ -149,8 +154,6 @@ def task_semantic_evidence(store, task_id):
         return {'items': []}
     result = record.get('result') or {}
     db = DatabaseService(store)
-    governance = SemanticGovernance(store)
-    state = governance.state()
     values = []
     ids = list(result.get('analysis_ids', []))
     for report_id in result.get('report_ids', []):
@@ -177,6 +180,7 @@ def task_semantic_evidence(store, task_id):
             for plan in plans:
                 if not any(snapshot['result_hash'] == plan['result_hash'] for snapshot in snapshots):
                     raise StoreError('口径证据与查询结果不匹配。', 409, 'semantic_evidence_changed')
+                state = SemanticGovernance(store,plan.get('source_id','olist')).state()
                 release = state['releases'].get(plan['release_id'], {})
                 values.append(dict(analysis_id=aid, release_id=plan['release_id'], release_sha256=plan['release_sha256'],
                     certified=plan['certified'], revoked=bool(release.get('revoked_at')),
@@ -186,6 +190,9 @@ def task_semantic_evidence(store, task_id):
                     end_date=plan['query']['end_date'], limit=plan['query']['limit'] if plan['limit_applied'] else None,
                     columns=plan['columns'], relationships=plan['relationships'], result_sha256=plan['result_hash'],
                     query_id=next(s['query_id'] for s in snapshots if s['result_hash'] == plan['result_hash'])))
+                if 'policy_document' in plan:
+                    values[-1].update(source_id=plan['source_id'],policy_version=plan['policy_version'],
+                                      policy_document=plan['policy_document'],policy_clause=plan['policy_clause'])
                 if plan.get('comparison'):
                     values[-1].update(comparison=plan['comparison'], coverage=plan.get('coverage', {}),
                                       snapshot_id=next(s['snapshot_id'] for s in snapshots
@@ -193,14 +200,15 @@ def task_semantic_evidence(store, task_id):
     return {'items': values}
 
 
-def report_impact(store, session_id, metric_id, release_id=None):
+def report_impact(store, session_id, metric_id, release_id=None, *, domain='olist'):
     store.get_session(session_id)
-    graph = browse_graph(store, 'metric:' + metric_id, release_id=release_id)
+    graph = browse_graph(store, 'metric:' + metric_id, release_id=release_id, domain=domain)
     versions, edges = [], []
     tasks = [task for task in store.list_tasks() if task['session_id'] == session_id
+             and domain in task['spec'].get('database_source_ids', [])
              and task['status'] == 'succeeded' and (task.get('result') or {}).get('report_ids')]
     tasks.sort(key=lambda task: task['created_at'], reverse=True)
-    scanned, projection = tasks[:50], store.read_json(lineage_path(session_id), {})
+    scanned, projection = tasks[:50], store.read_json(lineage_path(session_id, domain), {})
     for task in scanned:
         delivered = projection.get(task['task_id'], task['result']['report_ids'])
         try:
@@ -225,31 +233,36 @@ def report_impact(store, session_id, metric_id, release_id=None):
                 definition_release=graph['release_id'])
 
 
-def lineage_path(session_id):
+def lineage_path(session_id, domain='olist'):
     from src.storage import identifier
+    from src.semantic_catalog import require_source
+    require_source(domain)
+    if domain != 'olist':
+        return f'state/indexes/semantic-lineage/{domain}/{identifier(session_id)}.json'
     return 'state/indexes/semantic-lineage/' + identifier(session_id) + '.json'
 
 
 def project_delivery(store, record):
     deliveries = (record.get('result') or {}).get('report_ids') or []
-    if record['status'] != 'succeeded' or not deliveries or 'olist' not in record['spec']['database_source_ids']:
+    if record['status'] != 'succeeded' or not deliveries or not {'support','olist'}.intersection(record['spec']['database_source_ids']):
         return
     store.get_session(record['session_id'])
-    path = lineage_path(record['session_id'])
+    domain = 'support' if 'support' in record['spec']['database_source_ids'] else 'olist'
+    path = lineage_path(record['session_id'], domain)
     with store.lock:
         projection = store.read_json(path, {})
         projection[record['task_id']] = deliveries
         store.write_json(path, projection)
 
 
-def rebuild_lineage(store, session_id):
+def rebuild_lineage(store, session_id, domain='olist'):
     store.get_session(session_id)
-    SemanticGovernance(store).require_visible()
+    SemanticGovernance(store, domain).require_visible()
     with store.lock:
         projection = {
             task['task_id']: task['result']['report_ids'] for task in store.list_tasks()
             if task['session_id'] == session_id and task['status'] == 'succeeded'
-            and 'olist' in task['spec'].get('database_source_ids', []) and (task.get('result') or {}).get('report_ids')
+            and domain in task['spec'].get('database_source_ids', []) and (task.get('result') or {}).get('report_ids')
         }
-        store.write_json(lineage_path(session_id), projection)
+        store.write_json(lineage_path(session_id, domain), projection)
     return len(projection)

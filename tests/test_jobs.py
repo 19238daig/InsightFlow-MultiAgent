@@ -156,3 +156,12 @@ def test_interrupted_profile_does_not_remain_queued(tmp_path, monkeypatch):
     worker.claim()
     worker.recover()
     assert store.get_file(record['file_id'], sid)['profile_status'] == 'interrupted'
+
+
+def test_force_workflow_is_internal_and_not_public(tmp_path):
+    store = Store(Settings(workspace=tmp_path, _env_file=None))
+    sid = store.new_session()['session_id']
+    forced = Services(store).submit(sid, MessageRequest(content='complex report'), _force_workflow=True)
+    assert forced['spec']['constraints']['force_workflow'] is True
+    normal = Services(store).submit(sid, MessageRequest(content='plain question'))
+    assert 'force_workflow' not in normal['spec']['constraints']

@@ -121,6 +121,7 @@ def comparison_result(runtime, request, analysis, snapshot):
             for name in ('customer_state', 'delivered_item_gmv', 'prior_gmv', 'gmv_difference', 'yoy_percent'):
                 detail.metrics[name] = (leader[name] or '州未知') if name == 'customer_state' else display(leader[name], '')
                 detail.metric_definitions[name] = dict(operation='verified_result_cell', value_column=name,
+                    unit=('%' if name == 'yoy_percent' else None if name == 'customer_state' else 'BRL'),
                     source_table_id=table_id, source_table_hash=snapshot['result_hash'],
                     category_column='customer_state', category=leader['customer_state'], source_value=leader[name],
                     source_analysis_id=source.analysis_id, semantic_plan=evidence)

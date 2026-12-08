@@ -1,0 +1,25 @@
+{
+  "schema": "prompt-versions-v1",
+  "versions": {
+    "v1": {
+      "created": "2026-12-07",
+      "description": "当前默认角色 Prompt 快照",
+      "files": {
+        "analyst.txt": "81c84a0bdb13351e9e86a04166a4326b966ec424cc7db86051a0c72f37622762",
+        "main.txt": "5083dfe732c9ef5d0bd07ec0180da3e108044708a899a99e346bc8a6680c64f2",
+        "planner.txt": "12633e59c14484fa6f48d43e1765fc1090193efc32a076a011661d0d2bb1d0a1",
+        "report_designer.txt": "7da5456bb651a76122d4c5dd7dda6f3c401717e43aa6e5eb10067150021581e8",
+        "retriever.txt": "7f9b2596f13d9bfb3086cdba115a8fde266ba9f808a69d72066f603799238254",
+        "sql_analyst.txt": "48be9627951471af89268e05afa3bdba461e6fa7a1a65fcbd9e0defad35e7894",
+        "verifier.txt": "71437a7d440cfaa06c74bf49a1fd5ee8e5bea7151c6b5a0e9578380578c54a80"
+      }
+    },
+    "v2": {
+      "created": "2026-12-07",
+      "description": "候选：主控在指标口径不明时先确认，不自行假设",
+      "files": {
+        "main.txt": "65b671b2c1c24cf55c48aa852152400697aa921d924d1ded590721a853003318"
+      }
+    }
+  }
+}
