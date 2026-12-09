@@ -92,6 +92,17 @@ class Transport:
             )
         return self.check(response)["data"]["file_key"]
 
+    def upload_image(self, path, name):
+        """Upload a PNG for an interactive-card img element."""
+        with path.open("rb") as stream:
+            response = self.http.post(
+                "im/v1/images",
+                headers=self.headers(),
+                data={"image_type": "message"},
+                files={"image": (name, stream, "image/png")},
+            )
+        return self.check(response)["data"]["image_key"]
+
     @contextmanager
     def download(self, message, resource, limit):
         with TemporaryFile() as target:

@@ -663,12 +663,50 @@ class Engine:
             if not e["group"]:
                 token = self.issue_action(e, out, "ds_home", {"kind": "menu", "menu": "ds_home"})
                 feedback.append(("快捷菜单", token))
+        charts = self.chart_images(e, out, task) if status == "succeeded" else []
         return "interactive", card(
             title, answer or ("文件将发送到本对话。也可以点击下方按钮重新领取。" if primary_action else title),
             buttons, link, steps=steps_text(self.store, task), primary_action=primary_action,
             rich=rich, details=details, followups=followups, feedback=feedback, filter_form=filter_form,
             answer_markdown=status in {"succeeded", "waiting_user"}, subtitle=subtitle,
+            charts=charts,
         )
+
+    def chart_images(self, e, out, task):
+        """Upload up to two verified PNG chart artifacts for the result card.
+
+        Only artifacts registered to the current task/session and ending in
+        .png are eligible. Upload failures degrade to a text-only card; they
+        never fail the analysis delivery. Image keys are cached on the outbox
+        record so a retry does not upload the same chart again.
+        """
+        result = task.get("result") or {}
+        cache = out.setdefault("image_keys", {})
+        images = []
+        for aid in (result.get("analysis_ids") or [])[:6]:
+            try:
+                analysis = self.store.get_analysis(aid, e["session"])
+            except Exception:
+                continue
+            for cid in (analysis.chart_ids or [])[:2]:
+                try:
+                    artifact = self.store.get_artifact(cid)
+                    if (artifact.session_id != e["session"] or artifact.task_id != task["task_id"]
+                            or artifact.kind not in {"chart", "chart_preview"}
+                            or Path(artifact.relative_path).suffix.lower() != ".png"):
+                        continue
+                    key = cache.get(cid)
+                    if not key:
+                        key = self.transport.upload_image(
+                            self.store.resolve_artifact(cid), artifact.name or Path(artifact.relative_path).name)
+                        cache[cid] = key
+                        self.book.put("out", out["id"], out)
+                    images.append(dict(img_key=key, alt=artifact.name or "分析图表"))
+                except Exception as exc:
+                    logging.warning("飞书图表图片上传失败 (%s)", type(exc).__name__)
+                if len(images) >= 2:
+                    return images
+        return images
 
     def deliver(self, out):
         e = self.book.get("in", out["incoming"])

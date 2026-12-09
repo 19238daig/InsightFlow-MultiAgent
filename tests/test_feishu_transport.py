@@ -62,3 +62,21 @@ def test_platform_requests_stream_limits_and_reply_idempotency(tmp_path):
     assert limited.value.temporary and limited.value.retry_after == 2
     assert sum(r.url.path.endswith("/internal") for r in calls) == 1
     http.close()
+
+
+def test_image_upload_uses_message_image_endpoint(tmp_path):
+    def handler(req):
+        if req.url.path.endswith("/internal"):
+            return httpx.Response(200, json={"code": 0, "expire": 600,
+                                             "tenant_access_token": "offline-test"})
+        assert req.url.path.endswith("/images")
+        assert b'image_type="message"' in req.content or b"message" in req.content
+        return httpx.Response(200, json={"code": 0, "data": {"image_key": "img_1"}})
+
+    http = httpx.Client(base_url="https://offline.test/open-apis/",
+                        transport=httpx.MockTransport(handler))
+    sender = Transport("app", "mock", http)
+    path = tmp_path / "chart.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    assert sender.upload_image(path, "chart.png") == "img_1"
+    http.close()

@@ -198,13 +198,21 @@ def _button_row(buttons, *, emphasize=False):
 
 def card(title, text, buttons=(), link=None, *, steps=None, rich=False, details=None,
          followups=(), feedback=(), filter_form=None, answer_markdown=False, subtitle=None,
-         primary_action=None, menu_groups=()):
+         primary_action=None, menu_groups=(), charts=()):
     elements = [_text(subtitle)] if subtitle else []
     if answer_markdown:
         body = format_answer(text)
         elements.append({"tag": "markdown", "content": body.rich} if rich else _text(body.plain))
     else:
         elements.append(_text(text))
+    # Charts are pre-authorized PNG artifacts uploaded by the connector. The
+    # image element is supported by both card schemas; a failed upload simply
+    # omits the image rather than failing the answer.
+    for chart in charts:
+        if not isinstance(chart, dict) or not chart.get("img_key"):
+            continue
+        elements.append({"tag": "img", "img_key": chart["img_key"],
+                         "alt": _plain(chart.get("alt") or "分析图表", 120)})
     header = {"template": "blue", "title": _plain(title)}
     if rich:
         if primary_action:

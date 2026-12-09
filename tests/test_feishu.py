@@ -525,3 +525,56 @@ def test_olist_result_filter_executes_only_selected_customer_states(governance_a
         assert task["spec"]["constraints"]["semantic_request"]["query"]["customer_states"] == ["RJ", "SP"]
         assert "SP · " in task["final_response"] and "RJ · " in task["final_response"]
         assert "MG" not in task["final_response"]
+
+
+def test_result_card_can_render_verified_chart_images():
+    for rich in (True, False):
+        result = card("分析完成", "图表如下。", rich=rich,
+                      charts=[{"img_key": "img_1", "alt": "区域合计"}])
+        elements = result.get("body", result)["elements"]
+        image = next(element for element in elements if element["tag"] == "img")
+        assert image["img_key"] == "img_1"
+        assert image["alt"]["content"] == "区域合计"
+
+
+def test_engine_chart_images_uploads_png_and_caches_key():
+    from types import SimpleNamespace
+    from src.channels.feishu.engine import Engine
+
+    class Book:
+        def __init__(self):
+            self.records = {}
+
+        def put(self, kind, ident, value):
+            self.records[(kind, ident)] = value
+
+    class Store:
+        def get_analysis(self, aid, session):
+            return SimpleNamespace(chart_ids=["chart_1", "chart_svg_1"])
+
+        def get_artifact(self, cid):
+            if cid == "chart_1":
+                return SimpleNamespace(session_id="s", task_id="t", kind="chart",
+                                       relative_path="charts/a.png", name="区域合计.png")
+            return SimpleNamespace(session_id="s", task_id="t", kind="chart_svg",
+                                   relative_path="charts/a.svg", name="区域合计.svg")
+
+        def resolve_artifact(self, cid):
+            from pathlib import Path
+            return Path(__file__)
+
+    class Transport:
+        def __init__(self):
+            self.calls = []
+
+        def upload_image(self, path, name):
+            self.calls.append(name)
+            return "img_1"
+
+    engine = Engine.__new__(Engine)
+    engine.store, engine.transport, engine.book = Store(), Transport(), Book()
+    out = {"id": "out_1"}
+    images = engine.chart_images({"session": "s"}, out, {"task_id": "t", "result": {"analysis_ids": ["a1"]}})
+    assert images == [{"img_key": "img_1", "alt": "区域合计.png"}]
+    assert engine.transport.calls == ["区域合计.png"]
+    assert out["image_keys"] == {"chart_1": "img_1"}
