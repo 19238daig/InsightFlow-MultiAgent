@@ -18,7 +18,7 @@ def bind_documents(store, bundle, session_id, references):
     for ref in references:
         key = (ref['file_id'], ref['location'])
         chunk = chunks.get(key)
-        if ref['metric_id'] not in bundle['metrics'] or not chunk or not chunk['location'].startswith('paragraph '):
+        if ref['metric_id'] not in bundle['metrics'] or not chunk:
             raise StoreError('口径依据需引用现有指标和可见的知识库文档片段。', 422, 'semantic_document_invalid')
         store.resolve_file(ref['file_id'], session_id)
         proof = {**ref, 'name': chunk['name'], 'file_hash': chunk['hash'], 'chunk_sha256': digest(chunk['text'])}

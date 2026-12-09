@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 import pytest
 
 from src.api import create_app
+from src.backends import KnowledgeService
 from src.config import Settings
 from src.database import DatabaseService
 from src.jobs import execute_task
@@ -80,6 +81,8 @@ def test_publish_pin_deny_and_deliver(governance_app):
         (store.root / 'KB' / 'terms.md').write_text('商品成交额不含运费。', encoding='utf8')
         rule = store.refresh_kb()[0]
         session = admin.post('/api/v1/sessions', json={'title': 'Semantic release'}).json()['session_id']
+        location = next(item['location'] for item in KnowledgeService(store).snippets(session)
+                        if item['file_id'] == rule['file_id'])
         session_url = '/api/v1/sessions/' + session
         for uid, role in [('author', 'data_steward'), ('business', 'business_owner'), ('steward', 'data_steward')]:
             assert admin.post(path, json={'action': 'assign', 'user_id': uid, 'review_role': role}).status_code == 200
@@ -90,7 +93,7 @@ def test_publish_pin_deny_and_deliver(governance_app):
             return response.json()
 
         change(author, 'draft', session_id=session, document_references=[
-            {'metric_id': 'delivered_item_gmv', 'file_id': rule['file_id'], 'location': 'paragraph 1'}])
+            {'metric_id': 'delivered_item_gmv', 'file_id': rule['file_id'], 'location': location}])
         change(author, 'approve', status=403)
         change(business, 'approve')
         change(admin, 'activate', status=409)
