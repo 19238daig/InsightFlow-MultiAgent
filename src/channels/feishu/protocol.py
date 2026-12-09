@@ -19,6 +19,23 @@ class ChannelConfig:
     attachments: bool = True
     links_only: bool = False
     rich_cards: bool = True
+    # Group chats answer in-group by default; reports stay private unless
+    # explicitly enabled. 'private' restores the pre-group behavior.
+    group_reply_mode: str = "group"
+    group_progress: str = "long"
+    group_reports: bool = False
+    group_mention: bool = True
+    group_max_active: int = 2
+    group_progress_delay_seconds: int = 8
+    group_discovery: bool = False
+
+    def __post_init__(self):
+        if self.group_reply_mode not in {"private", "group", "group_all"}:
+            raise ValueError("Invalid FEISHU_GROUP_REPLY_MODE")
+        if self.group_progress not in {"off", "long", "all"}:
+            raise ValueError("Invalid FEISHU_GROUP_PROGRESS")
+        if self.group_max_active < 1:
+            raise ValueError("Invalid FEISHU_GROUP_MAX_ACTIVE")
 
     def link(self, session, artifact=None):
         url = urlparse(self.base_url)
@@ -125,7 +142,7 @@ def normalize(payload, config, bot_id):
         and bot_id
         and (m.get("id") or {}).get("open_id") == bot_id
     ]
-    if group and (chat not in config.groups or not mentions):
+    if group and (not mentions or (chat not in config.groups and not config.group_discovery)):
         return None
     try:
         body = json.loads(msg.get("content") or "{}")
@@ -198,8 +215,14 @@ def _button_row(buttons, *, emphasize=False):
 
 def card(title, text, buttons=(), link=None, *, steps=None, rich=False, details=None,
          followups=(), feedback=(), filter_form=None, answer_markdown=False, subtitle=None,
-         primary_action=None, menu_groups=(), charts=()):
+         primary_action=None, menu_groups=(), charts=(), mention=None):
     elements = [_text(subtitle)] if subtitle else []
+    if mention:
+        # Card markdown mentions use the Feishu open_id directly; do not accept
+        # display names or @all here.
+        elements.append({"tag": "markdown", "content": f'<at id="{mention}"></at>'}
+                        if rich else
+                        {"tag": "div", "text": {"tag": "lark_md", "content": f'<at id="{mention}"></at>'}})
     if answer_markdown:
         body = format_answer(text)
         elements.append({"tag": "markdown", "content": body.rich} if rich else _text(body.plain))
@@ -224,14 +247,14 @@ def card(title, text, buttons=(), link=None, *, steps=None, rich=False, details=
                              "behaviors": [{"type": "open_url", "default_url": link}]})
         if details:
             elements.append(_fold("相关数据", details))
-        for label, actions in menu_groups:
-            elements.extend(({"tag": "hr"}, _text(label), _button_row(actions)))
         if followups:
             elements.extend((
                 {"tag": "hr"},
                 {"tag": "markdown", "content": "**接着问**"},
                 _button_row(followups, emphasize=True),
             ))
+        for label, actions in menu_groups:
+            elements.extend(({"tag": "hr"}, _text(label), _button_row(actions)))
         if filter_form:
             label, options, token = filter_form
             elements.append({"tag": "form", "name": "ds_filter", "elements": [

@@ -61,8 +61,37 @@ class Engine:
         return (
             e["app"] == self.config.app
             and e["tenant"] in self.config.tenants
-            and (not e["group"] or e["chat"] in self.config.groups)
+            and (not e["group"] or e["chat"] in self.config.groups
+                 or self.config.group_discovery)
         )
+
+    def group_destination(self, e, purpose):
+        """Return the outbox destination for a group card, or None to skip."""
+        if not e["group"]:
+            return "private"
+        mode = self.config.group_reply_mode
+        if mode == "private":
+            return "private"
+        if purpose.startswith("report") and not (self.config.group_reports or mode == "group_all"):
+            return "private"
+        if purpose.startswith("progress"):
+            if self.config.group_progress == "off":
+                return None
+            if (self.config.group_progress == "long"
+                    and time.time() - e.get("received", time.time())
+                    < self.config.group_progress_delay_seconds):
+                return None
+            return "group"
+        return "group"
+
+    def group_active(self, chat):
+        count = 0
+        for task in self.store.list_tasks():
+            spec = task.get("spec") or {}
+            if ((spec.get("constraints") or {}).get("channel_group") == chat
+                    and task.get("status") in {"queued", "running"}):
+                count += 1
+        return count
 
     def session(self, e):
         private = not e["group"] and not e["thread"]
@@ -221,22 +250,26 @@ class Engine:
                             409,
                             "invalid_reference",
                         )
+            if (e["group"] and self.group_active(e["chat"])
+                    >= self.config.group_max_active):
+                raise StoreError(
+                    "群内当前排队任务较多，请稍后再试。", 429, "group_busy"
+                )
             task = self.services.submit(
                 sid,
                 MessageRequest(content=question, source_mode="auto", **params),
-                channel="feishu", key="feishu-" + (
+                channel="feishu", _channel_group=e["chat"] if e["group"] else None,
+                key="feishu-" + (
                     key(e["app"], e["tenant"], e["sender"], "action", e["action"])
                     if e["kind"] == "action" else e["id"]
                 ),
             )
             e["task"] = task["task_id"]
             if e["group"]:
-                self.book.stage(
-                    e,
-                    "receipt",
-                    destination="group",
-                    text="已受理，请在机器人单聊查看结果。",
-                )
+                receipt = ("已受理，结果将在此群回复。"
+                           if self.config.group_reply_mode in {"group", "group_all"}
+                           else "已受理，请在机器人单聊查看结果。")
+                self.book.stage(e, "receipt", destination="group", text=receipt)
         if e["kind"] != "action":
             self.remember(e, e["message"])
 
@@ -351,6 +384,19 @@ class Engine:
             self.finish_in(e, "revoked")
             return
         try:
+            # Temporary onboarding mode: record the group id without running a
+            # task or touching user data. The flag is off by default.
+            if (e["group"] and e["chat"] not in self.config.groups
+                    and self.config.group_discovery):
+                self.book.put("discovery", key(e["app"], e["tenant"], e["chat"]), dict(
+                    app=e["app"], tenant=e["tenant"], chat=e["chat"],
+                    chat_name=e.get("chat_name", ""), sender=e["sender"],
+                    received=e.get("received"), message=e["message"]))
+                self.book.stage(
+                    e, "notice", destination="group",
+                    text=f"已记录群 chat_id：{e['chat']}。请让管理员把它加入 FEISHU_ALLOWED_CHAT_IDS。")
+                self.finish_in(e)
+                return
             if e["kind"] == "bind":
                 with self.store.lock:
                     self.book.stage(e, "notice", text=self.book.claim(e))
@@ -394,7 +440,9 @@ class Engine:
                     notice = (
                         "当前请求无法执行，请检查可用资料、账号权限或在工作台查看任务。"
                     )
-                self.book.stage(e, "notice", text=notice)
+                destination = ("group" if e["group"] and err.code in {"binding_required", "group_busy"}
+                               else "private")
+                self.book.stage(e, "notice", destination=destination, text=notice)
                 self.finish_in(e)
         except Exception as exc:
             self.retry("in", raw, exc)
@@ -412,17 +460,17 @@ class Engine:
                 status = task["status"]
                 if status in {"running", "queued"}:
                     stage = active_stage(self.store, task)
-                    if (
-                        e.get("stage") != stage
-                        and time.time() - e.get("progress_at", 0) >= 2
-                    ):
+                    destination = self.group_destination(e, "progress")
+                    if (destination and e.get("stage") != stage
+                            and time.time() - e.get("progress_at", 0) >= 2):
                         sequence = e.get("progress_seq", 0) + 1
                         e.update(stage=stage, progress_at=time.time(), progress_seq=sequence)
-                        self.book.stage(e, f"progress-{sequence}", progress=True)
+                        self.book.stage(e, f"progress-{sequence}", progress=True,
+                                        destination=destination)
                     e["next_at"] = time.time() + 1
                     self.book.put("in", e["id"], e)
                     return
-                self.book.stage(e, "final")
+                self.book.stage(e, "final", destination=self.group_destination(e, "final"))
                 if status == "waiting_user":
                     pending = self.book.get("waiting", e["session"], {}).get(
                         "tasks", []
@@ -434,7 +482,8 @@ class Engine:
                     )
                 if status == "succeeded":
                     for artifact in (task.get("result") or {}).get("report_ids", []):
-                        self.book.stage(e, "report-" + artifact, artifact=artifact)
+                        self.book.stage(e, "report-" + artifact, artifact=artifact,
+                                        destination=self.group_destination(e, "report"))
                 self.finish_in(e)
         except StoreError:
             self.finish_in(e)
@@ -461,10 +510,9 @@ class Engine:
             self.claim_from_reference(e, {})
             return
         if menu == "ds_new":
-            if e["group"]:
-                raise StoreError("请在机器人私聊里新建分析会话。", 409, "invalid_reference")
             e["session"] = self.session({**e, "kind": "new"})
-            self.book.stage(e, "notice", text="已开启新的分析会话。发送问题或上传数据即可开始。")
+            self.book.stage(e, "notice", destination=self.group_destination(e, "final"),
+                            text="已开启新的分析会话。发送问题或上传数据即可开始。")
             return
         anchor = None
         if menu in {"ds_followups", "ds_report_latest"}:
@@ -473,7 +521,8 @@ class Engine:
                 if (task["status"] == "succeeded" and result.get("analysis_ids") and task_sources_visible(task)):
                     anchor = task["task_id"]
                     break
-        self.book.stage(e, "menu", menu=menu, anchor=anchor)
+        self.book.stage(e, "menu", menu=menu, anchor=anchor,
+                        destination=self.group_destination(e, "final"))
 
     def menu_card(self, e, out, rich):
         sid, menu = e["session"], out["menu"]
@@ -553,13 +602,15 @@ class Engine:
             return "interactive", self.menu_card(e, out, rich)
         task = self.task(e["task"])
         link = self.config.link(e["session"])
+        mention = (e["sender"] if e["group"] and out.get("destination") == "group"
+                   and self.config.group_mention else None)
         if out.get("progress"):
             if task["status"] not in {"running", "queued"}:
                 return None
             return "interactive", card(
                 "DS Studio · 处理中",
                 steps_text(self.store, task, active_stage(self.store, task)),
-                link=link, rich=rich,
+                link=link, rich=rich, mention=mention,
             )
         if out.get("artifact"):
             aid = out["artifact"]
@@ -664,12 +715,21 @@ class Engine:
                 token = self.issue_action(e, out, "ds_home", {"kind": "menu", "menu": "ds_home"})
                 feedback.append(("快捷菜单", token))
         charts = self.chart_images(e, out, task) if status == "succeeded" else []
+        menu_groups = []
+        if e["group"] and rich:
+            menu_groups = [
+                (group, [(label, self.issue_action(e, out, option, {"kind": "menu", "menu": option}))
+                         for label, option in entries])
+                for group, entries in MENU_GROUPS
+            ]
+        elif e["group"]:
+            feedback.append(("快捷菜单", self.issue_action(e, out, "ds_home", {"kind": "menu", "menu": "ds_home"})))
         return "interactive", card(
             title, answer or ("文件将发送到本对话。也可以点击下方按钮重新领取。" if primary_action else title),
             buttons, link, steps=steps_text(self.store, task), primary_action=primary_action,
             rich=rich, details=details, followups=followups, feedback=feedback, filter_form=filter_form,
             answer_markdown=status in {"succeeded", "waiting_user"}, subtitle=subtitle,
-            charts=charts,
+            charts=charts, mention=mention, menu_groups=menu_groups,
         )
 
     def chart_images(self, e, out, task):

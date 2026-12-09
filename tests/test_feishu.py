@@ -263,14 +263,14 @@ def test_scalar_duplicate_restart_private_acl_and_group(pilot):
     result = complete(engine, row, settings)
     assert "3.2" in result["final_response"]
     assert len([t for t in engine.store.list_tasks() if t["kind"] == "message"]) == 1
-    assert any(
-        target == "ou_alice" and direct and "3.2" in str(body)
-        for target, direct, kind, body in wire.messages.values()
-    )
+    group_reply = next(
+        (body for target, direct, kind, body in wire.messages.values()
+         if target == "om_mean" and not direct and "3.2" in str(body)), None)
+    assert group_reply is not None
+    assert '<at id="ou_alice"></at>' in str(group_reply)
     assert all(
-        "3.2" not in str(body)
+        not (target == "ou_alice" and direct and "3.2" in str(body))
         for target, direct, kind, body in wire.messages.values()
-        if target == "om_mean"
     )
     assert web.get("/api/v1/sessions/" + row["session"]).is_success
     assert web.post(
@@ -578,3 +578,58 @@ def test_engine_chart_images_uploads_png_and_caches_key():
     assert images == [{"img_key": "img_1", "alt": "区域合计.png"}]
     assert engine.transport.calls == ["区域合计.png"]
     assert out["image_keys"] == {"chart_1": "img_1"}
+
+
+def test_group_destination_modes():
+    from types import SimpleNamespace
+    import time
+    from src.channels.feishu.engine import Engine
+
+    engine = Engine.__new__(Engine)
+    engine.config = ChannelConfig(
+        "app", frozenset({"tenant"}), frozenset({"group-a"}),
+        group_reply_mode="group", group_progress="long",
+        group_reports=False, group_progress_delay_seconds=8)
+    fresh = {"group": True, "received": time.time()}
+    old = {"group": True, "received": time.time() - 10}
+    assert engine.group_destination(fresh, "final") == "group"
+    assert engine.group_destination(fresh, "report") == "private"
+    assert engine.group_destination(fresh, "progress") is None
+    assert engine.group_destination(old, "progress") == "group"
+    engine.config = ChannelConfig(
+        "app", frozenset({"tenant"}), frozenset({"group-a"}),
+        group_reply_mode="private")
+    assert engine.group_destination(old, "final") == "private"
+    engine.config = ChannelConfig(
+        "app", frozenset({"tenant"}), frozenset({"group-a"}),
+        group_reply_mode="group_all", group_reports=False)
+    assert engine.group_destination(old, "report") == "group"
+
+
+def test_card_mention_uses_open_id():
+    for rich in (True, False):
+        result = card("分析完成", "答案", rich=rich, mention="ou_alice")
+        elements = result.get("body", result)["elements"]
+        rendered = str(elements)
+        assert '<at id="ou_alice"></at>' in rendered
+
+
+def test_group_discovery_accepts_unknown_group_and_records_chat_only():
+    from unittest.mock import Mock
+    from src.channels.feishu.engine import Engine
+
+    discovery = ChannelConfig("test-app", frozenset({"tenant"}), frozenset(),
+                              group_discovery=True)
+    wire = payload("om_discover", "@_user_1 你好", group=True)
+    wire["event"]["message"]["chat_id"] = "oc_new_group"
+    event = normalize(wire, discovery, "ou_bot")
+    assert event and event["group"] and event["chat"] == "oc_new_group"
+    engine = Engine.__new__(Engine)
+    engine.config, engine.book = discovery, Mock()
+    assert engine.allowed(event)
+    engine.dispatch(event)
+    engine.book.put.assert_any_call(
+        "discovery", key("test-app", "tenant", "oc_new_group"),
+        {**engine.book.put.call_args_list[0].args[2]})
+    engine.book.stage.assert_called_once()
+    assert engine.book.stage.call_args.kwargs["destination"] == "group"

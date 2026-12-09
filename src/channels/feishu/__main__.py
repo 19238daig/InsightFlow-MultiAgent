@@ -29,6 +29,10 @@ def options():
     def on(name, default):
         return str(values.get(name, default)).lower() in {"true", "yes", "1"}
 
+    def integer(name, default):
+        raw = str(values.get(name, default)).strip()
+        return int(raw) if raw.isdigit() else default
+
     cfg = ChannelConfig(
         values.get("FEISHU_APP_ID", ""),
         names("FEISHU_ALLOWED_TENANT_KEYS"),
@@ -37,6 +41,13 @@ def options():
         on("FEISHU_ATTACHMENTS_ENABLED", "true"),
         on("FEISHU_LINKS_ONLY", "false"),
         on("FEISHU_RICH_CARDS", "true"),
+        group_reply_mode=(values.get("FEISHU_GROUP_REPLY_MODE") or "group").strip().lower(),
+        group_progress=(values.get("FEISHU_GROUP_PROGRESS") or "long").strip().lower(),
+        group_reports=on("FEISHU_GROUP_REPORTS", "false"),
+        group_mention=on("FEISHU_GROUP_MENTION", "true"),
+        group_max_active=integer("FEISHU_GROUP_MAX_ACTIVE", 2),
+        group_progress_delay_seconds=integer("FEISHU_GROUP_PROGRESS_DELAY_SECONDS", 8),
+        group_discovery=on("FEISHU_GROUP_DISCOVERY", "false"),
     )
     return on("FEISHU_ENABLED", "false"), cfg, values.get("FEISHU_APP_SECRET", "")
 

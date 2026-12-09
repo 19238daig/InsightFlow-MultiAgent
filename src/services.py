@@ -40,7 +40,7 @@ class Services:
                _revision_plan: dict | None = None, _retry_selection: dict | None = None,
                _semantic_query: dict | None = None, _semantic_release: str | None = None,
                _explain_analysis_ids: list[str] | None = None, _force_workflow: bool = False,
-               channel: str = 'workbench') -> dict:
+               _channel_group: str | None = None, channel: str = 'workbench') -> dict:
         key = key or request.idempotency_key
         if key and len(key) > 128:
             raise StoreError('Idempotency key exceeds 128 characters', 422)
@@ -234,6 +234,8 @@ class Services:
                 # Internal evaluation hook: skip deterministic fast paths so a
                 # complex case can exercise the DAG. Not exposed on the public API.
                 constraints['force_workflow'] = True
+            if _channel_group:
+                constraints['channel_group'] = _channel_group
             if _semantic_query is not None:
                 from src.semantic_governance import SemanticGovernance
                 from src.semantic_query import SemanticQuery, compile_query
